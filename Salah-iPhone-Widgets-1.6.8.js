@@ -1,6 +1,7 @@
 // Salah widgets for Scriptable
 // Run the script once to preview widgets, save a UK or Ireland location or import Salah settings.
 // Parameters: next, countdown, timetable, dashboard or remembrance.
+// On iOS 16 or later, select a circle, rectangle or inline widget on the Lock Screen.
 // Optional overrides example: timetable | https://your-site.example/salah/ | ocean | en
 const readings = [
   {
@@ -833,6 +834,147 @@ function samplePrayers() {
   return prayerTimeline(key, [null, today, null], 'half', utc('13:20'), zone);
 }
 
+const lockFamilies = [
+  ['accessoryRectangular', 'Rectangle below the clock', 'مستطيل تحت الساعة', 'presentAccessoryRectangular'],
+  ['accessoryCircular', 'Circle below the clock', 'دائرة تحت الساعة', 'presentAccessoryCircular'],
+  ['accessoryInline', 'Line above the clock', 'سطر فوق الساعة', 'presentAccessoryInline']
+];
+
+const isLockScreen = family => lockFamilies.some(([name]) => name === family);
+
+function lockText(widget, value, size, style, { bold = false, quiet = false, centre = false, lines = 1 } = {}) {
+  const text = line(widget, value, size, '#FFFFFF', !centre && style.arabic, { bold, lines });
+  if (quiet) text.textOpacity = 0.76;
+  if (centre) text.centerAlignText();
+  return text;
+}
+
+function lockTimer(widget, timeline, sample, style, size, centre) {
+  if (sample) {
+    lockText(widget, style.tr('2:25:00', '٢:٢٥:٠٠'), size, style, { bold:true, centre });
+    return;
+  }
+  const timer = widget.addDate(timeline.next.at);
+  timer.applyTimerStyle();
+  applyText(timer, Font.semiboldSystemFont(size), '#FFFFFF', !centre && style.arabic, 1);
+  if (centre) timer.centerAlignText();
+}
+
+function renderLockRemembrance(widget, family, day, options, style, now, sample) {
+  const morning = isRemembranceMorning(day, now, sample);
+  const period = morning ? 'morning' : 'evening';
+  const reading = readings.find(entry => entry.id === 'glory-and-praise');
+  const title = morning ? style.tr('Morning dhikr', 'أذكار الصباح') : style.tr('Evening dhikr', 'أذكار المساء');
+  const repeat = '×' + reading.repeat.toLocaleString(style.locale);
+
+  if (family === 'accessoryInline') widget.addText(title);
+  else if (family === 'accessoryCircular') {
+    const icon = SFSymbol.named('book.closed');
+    widget.addSpacer();
+    if (icon) {
+      const image = widget.addImage(icon.image);
+      image.imageSize = new Size(15, 15);
+      image.centerAlignImage();
+      widget.addSpacer(3);
+    }
+    const shortTitle = morning ? style.tr('Morning', 'الصباح') : style.tr('Evening', 'المساء');
+    lockText(widget, shortTitle, 10, style, { bold:true, centre:true });
+    widget.addSpacer();
+  } else {
+    widget.addSpacer();
+    const header = row(widget);
+    const titleText = () => lockText(header, title, 10, style, { bold:true });
+    const countText = () => lockText(header, repeat, 10, style, { quiet:true });
+    if (style.arabic) countText(); else titleText();
+    header.addSpacer();
+    if (style.arabic) titleText(); else countText();
+    widget.addSpacer(3);
+    lockText(widget, style.arabic ? reading.ar : reading.transliteration,
+      style.arabic ? 15 : 12, style, { bold:true, lines:2 });
+    if (!style.arabic) {
+      widget.addSpacer(2);
+      lockText(widget, reading.en, 10, style, { quiet:true, lines:2 });
+    }
+    widget.addSpacer();
+  }
+
+  widget.refreshAfterDate = remembranceRefreshAt(day, now);
+  if (options.website) widget.url = options.website + '#remembrance-' + period + '/' + reading.id;
+}
+
+function renderLockScreen(family, profile, timeline, day, options, sample, now) {
+  const style = viewStyle(options, family);
+  const widget = new ListWidget();
+  const inline = family === 'accessoryInline';
+  const circle = family === 'accessoryCircular';
+  widget.setPadding(circle ? 5 : 0, circle ? 4 : 2, circle ? 5 : 0, circle ? 4 : 2);
+  widget.addAccessoryWidgetBackground = circle;
+  widget.url = URLScheme.forRunningScript();
+
+  if (options.mode === 'remembrance') {
+    renderLockRemembrance(widget, family, day, options, style, now, sample);
+    return widget;
+  }
+
+  const next = timeline?.next;
+  widget.refreshAfterDate = timeline?.refreshAt || new Date(+now + 30 * 60000);
+  if (!next) {
+    if (profile && options.website) widget.url = options.website;
+    const hint = profile ? style.tr('Times unavailable', 'المواقيت غير متاحة') : style.tr('Set location', 'اضبط الموقع');
+    if (inline) widget.addText(hint);
+    else {
+      widget.addSpacer();
+      lockText(widget, hint, circle ? 11 : 15, style, { bold:true, centre:circle, lines:2 });
+      if (!circle && !profile) lockText(widget, style.tr('Open Salah in Scriptable', 'افتح صلاح في Scriptable'), 10, style, { quiet:true });
+      widget.addSpacer();
+    }
+    return widget;
+  }
+
+  if (options.website) widget.url = options.website;
+  const name = prayerLabel(next.name, style);
+  const start = clock(next, style, timeline.zone);
+  const tomorrow = widgetDateKey(next.at, timeline.zone) !== timeline.key;
+  if (inline) {
+    widget.addText(name + ' ' + start);
+    return widget;
+  }
+
+  widget.addSpacer();
+  if (circle) {
+    lockText(widget, name, 10, style, { bold:true, centre:true });
+    widget.addSpacer(1);
+    if (options.mode === 'countdown') {
+      lockTimer(widget, timeline, sample, style, 13, true);
+      lockText(widget, style.tr('Time left', 'المتبقي'), 8, style, { quiet:true, centre:true });
+    } else {
+      const [, time = start, period = ''] = start.match(/^(.*)\s+(\S+)$/u) || [];
+      lockText(widget, time, 16, style, { bold:true, centre:true });
+      const dayLabel = tomorrow ? style.tr('tmrw', 'غدًا') : '';
+      lockText(widget, [period, dayLabel].filter(Boolean).join(' · '), 8, style, { quiet:true, centre:true });
+    }
+  } else {
+    const label = (tomorrow ? nextDayLabel(next, timeline, style) : style.tr('Next', 'القادمة')) + ' · ' + name;
+    lockText(widget, label, 11, style, { bold:true });
+    widget.addSpacer(1);
+    if (options.mode === 'countdown') {
+      lockTimer(widget, timeline, sample, style, 20, false);
+      lockText(widget, style.tr('Starts at ', 'تبدأ عند ') + start, 10, style, { quiet:true });
+    } else {
+      lockText(widget, start, 19, style, { bold:true });
+      if (options.mode === 'dashboard' || options.mode === 'timetable') {
+        const current = timeline.current;
+        const later = timeline.later[0];
+        const second = current ? nowLabel(current, style) : later
+          ? prayerLabel(later.name, style) + ' · ' + clock(later, style, timeline.zone) : '';
+        if (second) lockText(widget, second, 10, style, { quiet:true });
+      }
+    }
+  }
+  widget.addSpacer();
+  return widget;
+}
+
 // The release script bundles the prayer calculator and short readings from the website.
 const widgetColours = {
   midnight: ['#111A2C', '#223853', '#B0DAF7', '#F3F8FF', '#ACC0D6'],
@@ -1109,10 +1251,21 @@ function renderPrayer(mode, family, profile, timeline, options, sample) {
   return card;
 }
 
+function isRemembranceMorning(day, now, sample) {
+  const clockMorning = now.getHours() >= 6 && now.getHours() < 15;
+  return sample || (day?.fajr && day?.asr ? now >= day.fajr && now < day.asr : clockMorning);
+}
+
+function remembranceRefreshAt(day, now) {
+  const halfHour = 30 * 60 * 1000;
+  const rotation = (Math.floor(+now / halfHour) + 1) * halfHour;
+  const boundaries = [day?.fajr, day?.asr].filter(time => time > now);
+  return new Date(Math.min(rotation, ...boundaries));
+}
+
 function renderRemembrance(family, day, options, sample, now) {
   const style = viewStyle(options, family);
-  const clockMorning = now.getHours() >= 6 && now.getHours() < 15;
-  const morning = sample || (day?.fajr && day?.asr ? now >= day.fajr && now < day.asr : clockMorning);
+  const morning = isRemembranceMorning(day, now, sample);
   const period = morning ? 'morning' : 'evening';
   const short = readings.find(reading => reading.id === 'glory-and-praise');
   const choices = readings.filter(reading => (reading.period === 'both' || reading.period === period) &&
@@ -1136,9 +1289,7 @@ function renderRemembrance(family, day, options, sample, now) {
   widget.addSpacer();
   line(widget, sample ? style.tr('Sample','مثال') : style.arabic ? reading.arReference : reading.reference,
     9, style.accent, style.arabic);
-  const rotation = (Math.floor(+now / halfHour) + 1) * halfHour;
-  const boundaries = [day?.fajr, day?.asr].filter(time => time > now);
-  widget.refreshAfterDate = new Date(Math.min(rotation, ...boundaries));
+  widget.refreshAfterDate = remembranceRefreshAt(day, now);
   if (options.website) widget.url = options.website + '#remembrance-' + period + '/' + reading.id;
   return widget;
 }
@@ -1151,6 +1302,9 @@ async function renderLive(family, profile, options) {
     try {
       times = remembrance ? await loadRemembranceDay(profile, now) : await loadPrayerTimeline(profile, now);
     } catch {}
+  }
+  if (isLockScreen(family)) {
+    return renderLockScreen(family, profile, remembrance ? null : times, remembrance ? times : null, options, false, now);
   }
   return remembrance ? renderRemembrance(family, times, options, false, now)
     : renderPrayer(options.mode, family, profile, times, options, false);
@@ -1181,17 +1335,32 @@ async function configure(profile, options) {
   if (profile) choices.push(t('Preview at saved location','معاينة حسب الموقع المحفوظ'));
   const action = await menu('Salah', choices, arabic);
   if (action === 0 || action === 3) {
+    const homeFamilies = [
+      ['small', 'Small', 'صغير', 'presentSmall'],
+      ['medium', 'Medium', 'متوسط', 'presentMedium'],
+      ['large', 'Large', 'كبير', 'presentLarge']
+    ];
+    let families = homeFamilies;
+    if (parseInt(Device.systemVersion(), 10) >= 16) {
+      const placement = await menu(t('Where will the widget go?', 'أين ستضع الأداة؟'),
+        [t('Home Screen', 'الشاشة الرئيسية'), t('Lock Screen', 'شاشة القفل')], arabic);
+      if (placement < 0) return;
+      if (placement === 1) families = lockFamilies;
+    }
     const selection = widgetTypes[await menu(t('Choose a widget','اختر أداة'),
       widgetTypes.map(type => type[arabic ? 2 : 1]), arabic)];
     if (!selection) return;
-    const family = ['small','medium','large'][await menu(t('Widget size','حجم الأداة'),
-      arabic ? ['صغير','متوسط','كبير'] : ['Small','Medium','Large'], arabic)];
-    if (!family) return;
+    const layout = families[await menu(t('Widget size','حجم الأداة'), families.map(size => size[arabic ? 2 : 1]), arabic)];
+    if (!layout) return;
+    const [family, , , present] = layout;
     const mode = selection[0];
-    const card = action === 3 ? await renderLive(family, profile, { ...options, mode })
-      : mode === 'remembrance' ? renderRemembrance(family, null, options, true, new Date())
-      : renderPrayer(mode, family, profile, samplePrayers(), options, true);
-    await card[{ small:'presentSmall', medium:'presentMedium', large:'presentLarge' }[family]]();
+    const example = samplePrayers();
+    const selected = { ...options, mode };
+    const card = action === 3 ? await renderLive(family, profile, selected)
+      : isLockScreen(family) ? renderLockScreen(family, profile, example, null, selected, true, example.now)
+      : mode === 'remembrance' ? renderRemembrance(family, null, selected, true, example.now)
+      : renderPrayer(mode, family, profile, example, selected, true);
+    await card[present]();
   }
   if (action === 1 || action === 2) {
     try {
@@ -1223,7 +1392,7 @@ async function configure(profile, options) {
 async function main() {
   const profile = readWidgetProfile();
   const options = widgetOptions(args.widgetParameter, profile);
-  if (config.runsInWidget) {
+  if (config.runsInWidget || config.runsInAccessoryWidget) {
     const family = config.widgetFamily || 'small';
     Script.setWidget(await renderLive(family, profile, options));
   } else {
