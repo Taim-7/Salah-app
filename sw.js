@@ -2,7 +2,8 @@ importScripts('./build-info.js');
 
 const BASE = new URL(self.registration.scope);
 const PREFIX = 'salah-static:' + BASE.pathname + ':';
-const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode;
+// Keep the corrected web shell separate from the cache of the shipped 1.6.8 APK/PWA.
+const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode + '-web3';
 const legacyIcons = ['ocean', 'midnight', 'sand', 'slate', 'mihrab', 'minaret', 'compass', 'mat'];
 const palettes = ['forest', 'ocean', 'midnight', 'sand', 'slate'];
 const iconDesigns = ['crescent', 'mihrab', 'minaret', 'compass', 'mat'];
@@ -19,7 +20,7 @@ const FILES = [
   './install/icon.js', ...['forest', ...legacyIcons].map(name => './install/' + name + '.html'),
   ...legacyIcons.map(name => './manifest-' + name + '.webmanifest'), ...iconFiles
 ].map(path => new URL(path, BASE).href);
-const index = new URL('./index.html', BASE).href;
+const index = new URL('./index.html', BASE);
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME)
@@ -54,7 +55,7 @@ self.addEventListener('fetch', event => {
       return await fetch(request);
     } catch {
       if (request.mode === 'navigate') {
-        const page = await cache.match(index);
+        const page = await cache.match(index.href);
         if (page) return page;
       }
       return new Response('Unavailable offline', { status: 503, statusText: 'Offline' });

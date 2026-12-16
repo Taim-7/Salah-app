@@ -65,24 +65,25 @@
     return today.valid ? solar.withNight(today, taybaOneDay(keyShift(key, 1), lat, lon)) : today;
   }
 
+  function hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle) {
+    const fixed = solar.calculateDay(...parts(key), lat, lon, fajrAngle, ishaAngle, 'crossings');
+    if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
+    const seasonal = taybaOneDay(key, lat, lon);
+    if (!seasonal.valid) return fixed;
+    return {
+      ...fixed, highLatRule:'tayba',
+      fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
+      isha:fixed.isha || seasonal.isha,
+      fajrFallback:!fixed.fajr && !!seasonal.fajr,
+      ishaFallback:!fixed.isha && !!seasonal.isha,
+      fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
+      ishaReason:fixed.isha ? '' : seasonal.ishaReason
+    };
+  }
+
   function hybridTwilightDay(key, lat, lon, fajrAngle, ishaAngle) {
-    function oneDay(date) {
-      const fixed = solar.calculateDay(...parts(date), lat, lon, fajrAngle, ishaAngle, 'crossings');
-      if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
-      const seasonal = taybaOneDay(date, lat, lon);
-      if (!seasonal.valid) return fixed;
-      return {
-        ...fixed, highLatRule:'tayba',
-        fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
-        isha:fixed.isha || seasonal.isha,
-        fajrFallback:!fixed.fajr && !!seasonal.fajr,
-        ishaFallback:!fixed.isha && !!seasonal.isha,
-        fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
-        ishaReason:fixed.isha ? '' : seasonal.ishaReason
-      };
-    }
-    const today = oneDay(key);
-    return today.valid ? solar.withNight(today, oneDay(keyShift(key, 1))) : today;
+    const today = hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle);
+    return today.valid ? solar.withNight(today, hybridTwilightOneDay(keyShift(key, 1), lat, lon, fajrAngle, ishaAngle)) : today;
   }
 
   const timeParts = (zone, date) => Object.fromEntries(
@@ -177,6 +178,6 @@
     return out;
   }
 
-  root.SalahProviders = { taybaDay, taybaOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
+  root.SalahProviders = { taybaDay, taybaOneDay, hybridTwilightOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahProviders;
 })(typeof window !== 'undefined' ? window : globalThis);

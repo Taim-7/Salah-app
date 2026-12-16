@@ -129,8 +129,13 @@
   SalahRemembrance.init(translate, isArabic, uiLocale);
   window.SalahUpdates?.init(translate, native);
   const store = () => {
-    try { localStorage.setItem('salah-config', JSON.stringify(cfg)); } catch {}
+    let saved = false;
+    try {
+      localStorage.setItem('salah-config', JSON.stringify(cfg));
+      saved = true;
+    } catch {}
     if (nativeReady) queueMicrotask(checkPrayerReminders);
+    return saved;
   };
   if (Object.hasOwn(palettes, paletteQuery) || Object.hasOwn(palettes, iconQuery) || Object.hasOwn(iconDesigns, iconQuery)) store();
   const anglePair = () => SalahTimetable.angles(cfg);
@@ -186,6 +191,7 @@
     providerPrefix + kind, key, place.lat, place.lng, place.timeZone, '1'
   ].join(':') : null;
   const pendingOnline = new Set(), failedOnline = new Map(), onlineMem = new Map();
+  const readyFallback = new Set();
   const DAY_MS = 86400000;
   const validFor = 7 * DAY_MS;
   function readCached(kind, key, place = currentPlace) {
@@ -231,12 +237,13 @@
     if (!force && (Date.now() - saved?.retrievedAt < validFor ||
         Date.now() - failedOnline.get(id) < 120000)) return;
     pendingOnline.add(id);
-    failedOnline.delete(id);
     if (key === selectedKey && comparisonOpen()) renderComparison();
     try {
       const url = SalahProviders.buildUrl(kind, key, lat, lng, timeZone);
       const raw = await fetchJson(url);
       const day = SalahProviders.decode(kind, key, timeZone, raw, { lat, lng });
+      failedOnline.delete(id);
+      readyFallback.delete(id);
       day.retrievedAt = Date.now();
       day.savedProviderData = false;
       if (onlineMem.size >= 150) onlineMem.delete(onlineMem.keys().next().value);
@@ -268,27 +275,40 @@
   }
 
   const localDays = new Map();
-  function localDay(key, source = 'angles', rule = cfg.highLatRule, place = currentPlace) {
+  function localBaseDay(key, source, rule, place) {
     if (!place) return { valid:false, reason:'Waiting for your location' };
     const [fa, ia] = anglePair();
     const id = [source, key, place.lat, place.lng, fa, ia, rule].join(':');
     if (localDays.has(id)) return localDays.get(id);
-    const day = SalahTimetable.localDay(key, { ...cfg, ...place }, source, rule);
+    const day = SalahTimetable.localBaseDay(key, { ...cfg, ...place }, source, rule);
     if (localDays.size >= 540) localDays.delete(localDays.keys().next().value);
     localDays.set(id, day);
     return day;
   }
-
+  function localDay(key, source = 'angles', rule = cfg.highLatRule, place = currentPlace) {
+    return SalahTimetable.completeDay(localBaseDay(key, source, rule, place),
+      localBaseDay(dayShift(key, 1), source, rule, place));
+  }
+  function canUseFallback(key, place) {
+    const id = cacheId('moonsighting', key, place);
+    if (!id) return false;
+    // An active local timetable stays usable while the provider reconnects or retries.
+    if ((!navigator.onLine || failedOnline.has(id)) && !readyFallback.has(id)) {
+      if (readyFallback.size >= 150) readyFallback.delete(readyFallback.values().next().value);
+      readyFallback.add(id);
+    }
+    return readyFallback.has(id);
+  }
   function getActiveDay(key, place = currentPlace) {
-    const local = localDay(key, cfg.activeSource === 'tayba' ? 'tayba' : 'angles', cfg.highLatRule, place);
-    if (cfg.activeSource !== 'moonsighting' || !local.valid) return local;
-    const today = readCached(cfg.activeSource, key, place);
-    if (!today) return { ...local, sourceFallback:true };
-    const next = readCached(cfg.activeSource, dayShift(key, 1), place);
-    return {
-      ...SalahTimetable.aladhanDay(local, today, next),
-      savedProviderData:today.savedProviderData || !navigator.onLine || Date.now() - today.retrievedAt > 3600000
-    };
+    const source = cfg.activeSource;
+    const useOnline = source === 'moonsighting';
+    if (!useOnline) return localDay(key, source, cfg.highLatRule, place);
+    function resolve(date) {
+      const local = localBaseDay(date, 'angles', cfg.highLatRule, place);
+      const online = readCached(source, date, place);
+      return SalahTimetable.sourceDay(local, online, { useOnline, allowFallback:!online && canUseFallback(date, place) });
+    }
+    return SalahTimetable.completeDay(resolve(key), resolve(dayShift(key, 1)));
   }
   const { isEstimated } = SalahTimetable;
 
@@ -393,10 +413,12 @@
 
   const ishaDeadline = day => SalahTimetable.ishaDeadline(day, cfg.ishaLimit);
   const ishaHasWindow = day => SalahTimetable.ishaHasWindow(day, cfg.ishaLimit);
+  const ishaConflict = day => SalahTimetable.ishaConflict(day, cfg.ishaLimit);
   const hasPreferredIsha = day => cfg.ishaLimit !== 'third' && ishaHasWindow(day) && day.isha < day.firstThird;
   function renderNotice(day) {
     const msgs = [];
-    if (day.sourceFallback) msgs.push('AlAdhan is unavailable for this date. The timetable shows your local angle calculation.');
+    if (day.sourcePending) msgs.push('Waiting for AlAdhan. Local times are shown for reference until alerts can be scheduled.');
+    else if (day.sourceFallback) msgs.push('AlAdhan is unavailable for this date. The timetable shows your local angle calculation.');
     if (day.providerEstimate) msgs.push('AlAdhan supplies Fajr and Isha. Daylight times use the local Sun calculation.');
     if (day.fajrReason) msgs.push(day.fajrReason);
     if (day.ishaReason) msgs.push(day.ishaReason);
@@ -435,11 +457,12 @@
   };
 
   function restrictionStatus(t, instant) {
-    if (!t?.valid) return { level:'neutral', label:'Prayer times' };
+    if (!t?.valid || t.sourcePending) return { level:'neutral', label:'Prayer times' };
     if (isBetween(instant, t.fajr, t.sunrise)) return { level:'preferred', label:'Fajr time', desc:'Until ' + fmt(t.sunrise) };
     if (isBetween(instant, t.dhuhr, t.asr)) return { level:'preferred', label:'Dhuhr time', desc:'Until ' + fmt(t.asr) };
     if (isBetween(instant, t.asr, t.maghrib)) return { level:'preferred', label:'Asr time', desc:'Pray before the Sun yellows' };
-    if (isBetween(instant, t.maghrib, t.isha) || (!t.isha && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr)))
+    if ((!ishaConflict(t) && isBetween(instant, t.maghrib, t.isha)) ||
+        (!t.isha && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr)))
       return { level:'preferred', label:t.isha ? 'Maghrib time' : 'After sunset', desc:t.isha ? 'Until ' + fmt(t.isha) : 'Isha time unavailable' };
     const deadline = ishaDeadline(t);
     if (ishaHasWindow(t) && isBetween(instant, t.isha, deadline)) {
@@ -448,6 +471,8 @@
     }
     if (t.isha && !t.ishaOverlapsFajr && t.isha <= instant && isBetween(instant, t.midnight, t.nextFajr) && cfg.ishaLimit === 'half-necessity')
       return { level:'caution', label:'Isha · necessity period', desc:'Until ' + fmt(t.nextFajr) };
+    if (ishaConflict(t) && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr))
+      return { level:'caution', label:'Isha timetable conflict', desc:'Isha starts after your selected end time.' };
     if (instant >= t.maghrib || (t.nextFajr && instant < t.fajr))
       return { level:'calm', label:'Night', desc:t.isha && !t.nextFajr && instant >= t.isha ? 'Isha end time unavailable' : '' };
     if (t.fajr && instant < t.fajr) return { level:'calm', label:'Before Fajr' };
@@ -459,9 +484,15 @@
     lastListRefresh = now;
     let currentPrayer = null;
     if (current) {
-      const ranges = [['fajr', t.sunrise], ['dhuhr', t.asr], ['asr', t.maghrib], ['maghrib', t.isha], ['isha', ishaDeadline(t)]];
-      currentPrayer = ranges.find(([key, end]) => isBetween(now, t[key], end) && (key !== 'isha' || ishaHasWindow(t)))?.[0];
+      currentPrayer = prayers.map(p => prayerEvent(t, p)).find(event =>
+        event && (event.key !== 'maghrib' || !ishaConflict(t)) && isBetween(now, event.at, event.end))?.key;
     }
+    const previous = current ? activeNightForNow(t, new Date(now)) : null;
+    const late = previous && previous !== t ? prayerEvent(previous, prayers.at(-1)) : null;
+    const carried = late && (late.at > now || late.end > now) ? {
+      at:late.at, end:late.end, title:late.en, desc:'Previous night', kind:'prayer',
+      name:late, estimated:late.estimated, previousNight:true
+    } : null;
     const events = names.map(n => ({
       at:t[n.key], title:n.en, desc:n.key === 'asr' ? 'One length added to the noon shadow' :
         n.key === 'isha' && t.isha && !ishaHasWindow(t) ? 'After your selected end time' : n.desc,
@@ -482,20 +513,18 @@
       kind:'avoid', icon:'alert', desc:'Avoid optional prayers for about ' +
         Math.max(5, 5 * Math.round((range.end - range.start) / 300000)) + ' minutes'
     }));
-    const sorted = [...events, ...limits, thirds, half].filter(e => e.at instanceof Date && Number.isFinite(+e.at))
+    const sorted = [...events, carried, ...limits, thirds, half].filter(e => e?.at instanceof Date && Number.isFinite(+e.at))
       .sort((a,b) => a.at - b.at);
 
     const currentIndex = current ? sorted.reduce((index,e,i) => e.at <= now ? i : index, -1) : -1;
-    const nextIndex = current ? sorted.findIndex(e => e.at > now && e.name?.key !== 'sunrise' &&
-      (e.name?.key !== 'isha' || ishaHasWindow(t))) : -1;
     const nextPrayerIndex = current && currentHero
       ? sorted.findIndex(e => e.name?.key === currentHero.prayer && +e.at === +currentHero.at) : -1;
     const list = $('prayerList');
     list.innerHTML = sorted.map((e,i) => {
       const phase = current ? (i === currentIndex ? (e.kind === 'prayer' ? 'is-now' : 'is-current-marker') :
-        i === nextIndex ? 'is-next' : i < currentIndex ? 'is-past' : 'is-future') : '';
-      const activeRange = current && isBetween(now, e.at, e.end);
-      const isCurrent = activeRange || (preferredNow ? e === thirds : e.name && e.name.key === currentPrayer);
+        i === nextPrayerIndex ? 'is-next' : i < currentIndex ? 'is-past' : 'is-future') : '';
+      const activeRange = current && (e.kind === 'avoid' || e.previousNight) && isBetween(now, e.at, e.end);
+      const isCurrent = activeRange || (preferredNow ? e === thirds : !e.previousNight && e.name && e.name.key === currentPrayer);
       const upcomingPrayer = i === nextPrayerIndex;
       const dimmed = current && !isCurrent && !activeRange && (e.end || e.at) <= now;
       const extra = e.end ? `<span class="range-label">to ${fmt(e.end)}</span>` : '';
@@ -503,7 +532,6 @@
       const showDate = e.kind === 'night' || eventDate !== selectedKey;
       const following = showDate ? '<span class="next-day">' + labelledDate(eventDate) + '</span>' : '';
       const label = isCurrent ? '<span class="phase-pill current-pill">CURRENT</span>' :
-        i === nextIndex ? '<span class="phase-pill next-pill">NEXT</span>' :
         upcomingPrayer ? '<span class="phase-pill next-pill">NEXT PRAYER</span>' : '';
       return `<div class="time-row ${e.kind === 'prayer' ? 'prayer-entry' : e.kind === 'night' ? 'night-summary' : 'avoid-entry'} ${phase}${dimmed ? ' is-elapsed' : ''} ${isCurrent ? 'current-prayer' : ''} ${upcomingPrayer ? 'next-prayer' : ''} ${activeRange ? 'within-range' : ''}" data-event="${e.name?.key || e.kind}" data-event-time="${e.at.getTime()}">
         <span class="time-icon">${svgIcon(e.name?.icon || e.icon)}</span>
@@ -605,23 +633,22 @@
     $('nextPrayerDate').hidden = !event;
     $('nextPrayerDate').textContent = event ? labelledDate(dateParts(event.at, currentPlace.timeZone)) : '';
     if (!event) { $('countdown').textContent = 'No upcoming time available'; return; }
-    const estimated = event.estimated ? ' · ' + translate('estimate') : '';
+    const estimated = event.sourceFallback ? ' · ' + translate('local calculation') : event.estimated ? ' · ' + translate('estimate') : '';
     if (otherDate) { $('countdown').textContent = translate('First listed prayer') + estimated; return; }
     currentHero = { at:event.at, prayer:event.key, estimated };
     updateCountdown(+now);
   }
   function prayerEvent(day, prayer) {
-    if (!day?.valid || !day[prayer.key] || (prayer.key === 'isha' && !ishaHasWindow(day))) return null;
-    return { ...prayer, at:day[prayer.key], estimated:isEstimated(day, prayer.key) };
+    return SalahTimetable.prayerEvent(day, prayer, cfg.ishaLimit);
   }
   function activeNightForNow(t, instant) {
     if (!t?.valid || instant >= (t.fajr || t.sunrise)) return t;
     const previous = getDay(dayShift(selectedKey, -1));
-    return previous?.valid && !!previous.sourceFallback === !!t.sourceFallback && previous.maghrib <= instant && previous.nextFajr > instant
-      ? previous : null;
+    return previous?.valid && !previous.sourcePending && previous.maghrib <= instant &&
+      (!previous.nextFajr || previous.nextFajr > instant) ? previous : null;
   }
   function renderHero(t) {
-    $('heroHeading').textContent = t.fajr && ishaHasWindow(t) ? 'NEXT PRAYER' : 'NEXT TIMETABLED PRAYER';
+    $('heroHeading').textContent = t.fajr && ishaHasWindow(t) && !t.sourcePending ? 'NEXT PRAYER' : 'NEXT TIMETABLED PRAYER';
 
     const now = new Date();
     if (selectedKey !== todayKey()) {
@@ -630,18 +657,10 @@
       return;
     }
     const previous = activeNightForNow(t, now);
-    const upcoming = prayers.map(p => prayerEvent(t, p)).filter(e => e && e.at > now);
-    if (previous && previous !== t) {
-      const late = prayerEvent(previous, prayers.at(-1));
-      if (late?.at > now) upcoming.unshift(late);
-    }
-    if (!upcoming.length) {
-      const next = t.sourceFallback ? localDay(dayShift(selectedKey, 1)) : getDay(dayShift(selectedKey, 1));
-      if (!next.sourceFallback) {
-        const first = prayers.map(p => prayerEvent(next, p)).find(event => event && event.at > now);
-        if (first) upcoming.push(first);
-      }
-    }
+    const next = getDay(dayShift(selectedKey, 1));
+    const upcoming = [previous && previous !== t ? previous : null, t, next].filter(Boolean)
+      .flatMap(day => prayers.map(p => prayerEvent(day, p)))
+      .filter(event => event && event.at > now).sort((a, b) => a.at - b.at);
     setHero(upcoming[0], now);
     updateHeroStatus(previous, now);
   }
@@ -718,10 +737,10 @@
       ishaLimit:$('ishaLimit').value,
       highLatRule:$('highLatSelect').value
     };
-    store();
+    const saved = store();
     if (!browsing) selectedKey = todayKey();
     render();
-    report('Settings saved.');
+    report(saved ? 'Settings saved.' : 'Applied for this session only. Could not save settings.');
   }
 
   function kmApart(a, b) {
@@ -954,9 +973,14 @@
   }
   $('settingsLayout').addEventListener('change', () => changeAppearance('layout', $('settingsLayout').value));
   $('settingsLanguage').addEventListener('change', () => {
+    const previous = cfg.language;
     cfg.language = $('settingsLanguage').value;
-    store();
-    location.reload();
+    if (store()) location.reload();
+    else {
+      cfg.language = previous;
+      $('settingsLanguage').value = previous;
+      $('settingsStatus').textContent = 'Could not save the language setting.';
+    }
   });
   paletteChoices.addEventListener('click', event => {
     const choice = event.target.closest('[data-palette]');
@@ -1112,8 +1136,8 @@
   const recordings = new Map(), pendingRecordings = new Map();
   let repeatTimer = null;
   const chimeChoice = choice => choice === 'soft' || choice === 'bell';
-  let savedSound, customUpdate = 0, lastAudioCacheAttempt = null, toastTimer, soundRequest = 0;
-  let locationSound = false;
+  let savedSound, customSoundRead, customUpdate = 0, lastAudioCacheAttempt = null, toastTimer, soundRequest = 0;
+  let locationSound = false, soundChoiceRevision = 0;
 
   function audioDb() {
     return new Promise((resolve, reject) => {
@@ -1140,15 +1164,19 @@
       });
     } finally { db.close(); }
   }
-  async function loadCustomSound() {
-    const update = customUpdate;
-    try {
-      const blob = await audioData('read');
-      if (update !== customUpdate) return;
-      savedSound = blob;
-      $('savedAudioStatus').textContent = blob ? 'Saved locally · ' + (blob.size / 1048576).toFixed(1) + ' MB' :
-        'No imported audio saved.';
-    } catch { $('savedAudioStatus').textContent = 'Custom audio storage is unavailable.'; }
+  function loadCustomSound() {
+    if (!customSoundRead) {
+      const update = customUpdate;
+      customSoundRead = audioData('read').then(blob => {
+        if (update !== customUpdate) return;
+        savedSound = blob;
+        $('savedAudioStatus').textContent = blob ? 'Saved locally · ' + (blob.size / 1048576).toFixed(1) + ' MB' :
+          cfg.soundChoice === 'custom' ? 'No custom sound found. Scheduled prayers use the backup adhan.' : 'No imported audio saved.';
+      }).catch(() => {
+        if (update === customUpdate) $('savedAudioStatus').textContent = 'Custom audio storage is unavailable.';
+      });
+    }
+    return customSoundRead;
   }
   async function readStoredRecording(choice) {
     if (recordings.has(choice)) return recordings.get(choice);
@@ -1229,14 +1257,18 @@
     }
 
     status.textContent = 'Loading sound…';
-    const mayUseBackup = !fromTap && choice !== bundledAdhan && Object.hasOwn(ADHAN_RECORDINGS, choice);
+    const mayUseBackup = !fromTap && choice !== bundledAdhan &&
+      (choice === 'custom' || Object.hasOwn(ADHAN_RECORDINGS, choice));
     const active = () => request === soundRequest && canStart();
     const start = recording => audio.play(recording === 'custom' ? Promise.resolve(savedSound) : readRecording(recording),
       (fromTap && navigator.onLine) || recording === bundledAdhan ? ADHAN_RECORDINGS[recording] : null,
       fromTap, () => { status.textContent = 'Audio finished.'; }, active);
     try {
-      if (choice === 'custom' && !savedSound) throw Error('Import an audio file first.');
-      let recording = mayUseBackup && !await readStoredRecording(choice) ? bundledAdhan : choice;
+      let recording = choice;
+      if (choice === 'custom') {
+        if (!savedSound) await loadCustomSound();
+        if (!savedSound) recording = bundledAdhan;
+      } else if (mayUseBackup && !await readStoredRecording(choice)) recording = bundledAdhan;
       if (!active()) return false;
       let mode;
       try { mode = await start(recording); }
@@ -1260,22 +1292,37 @@
   $('customAudio').addEventListener('change', async () => {
     const file = $('customAudio').files?.[0];
     if (!file) return;
+    const update = ++customUpdate;
+    const startingChoice = soundChoiceRevision;
+    $('customAudio').value = '';
     if (!(file.type.startsWith('audio/') || /[.](mp3|m4a|wav|aac|ogg|flac)$/i.test(file.name)) || !file.size || file.size > 8 * 1048576) {
       $('soundStatus').textContent = 'Choose an audio file up to 8 MB.';
       return;
     }
-    const update = ++customUpdate;
     try {
+      const playable = await audio.canPlayFile(file);
+      if (update !== customUpdate) return;
+      if (!playable) {
+        $('soundStatus').textContent = 'Could not read this audio file. Your current sound is unchanged.';
+        return;
+      }
       await audioData('write', file);
       if (update !== customUpdate) return;
       savedSound = file;
+      $('savedAudioStatus').textContent = 'Saved locally · ' + (file.size / 1048576).toFixed(1) + ' MB';
+      if (startingChoice !== soundChoiceRevision) {
+        $('soundStatus').textContent = 'Audio imported. Your newer sound choice is still on.';
+        return;
+      }
       stopSound();
       cfg.soundChoice = 'custom';
       updateSoundControls();
-      $('savedAudioStatus').textContent = 'Saved locally · ' + (file.size / 1048576).toFixed(1) + ' MB';
-      $('soundStatus').textContent = 'Sound saved. Tap Play sound to check it.';
-      store();
-    } catch { $('soundStatus').textContent = 'Could not save the imported sound.'; }
+      const saved = store();
+      $('soundStatus').textContent = saved ? 'Sound saved. Tap Play sound to check it.' :
+        'Applied for this session only. Could not save settings.';
+    } catch {
+      if (update === customUpdate) $('soundStatus').textContent = 'Could not save the imported sound.';
+    }
   });
   $('clearAudio').addEventListener('click', async () => {
     const update = ++customUpdate;
@@ -1312,12 +1359,25 @@
     store();
   });
   $('soundChoice').addEventListener('change', () => {
+    const control = $('soundChoice');
+    const choice = control.value;
+    if (choice === 'custom' && !savedSound) {
+      // Opening the picker is not a change to the sound. The file handler
+      // adopts a new sound only after it has been checked and saved.
+      control.value = cfg.soundChoice;
+      $('customSoundPanel').open = true;
+      $('soundStatus').textContent = 'Choose an audio file. Your current sound stays on until the import succeeds.';
+      $('customAudio').focus();
+      return;
+    }
     stopSound();
     native?.send('stopAdhan');
-    cfg.soundChoice = $('soundChoice').value;
+    soundChoiceRevision++;
+    cfg.soundChoice = choice;
     updateSoundControls();
-    store();
-    $('soundStatus').textContent = 'Sound saved. Tap Play sound to hear it.';
+    const saved = store();
+    $('soundStatus').textContent = saved ? 'Sound saved. Tap Play sound to hear it.' :
+      'Applied for this session only. Could not save settings.';
   });
   $('repeatChime').addEventListener('change', () => {
     cfg.soundRepeat = $('repeatChime').checked;
@@ -1609,11 +1669,9 @@
     $('reminderToast').hidden = true;
     if (repeatTimer !== null) stopSound();
   });
-  const canUseFallback = (key, place) => !navigator.onLine || failedOnline.has(cacheId('moonsighting', key, place));
   function collectPrayerAlerts(days, place = currentPlace) {
     return SalahAlerts.collect(days, {
-      getDay:key => getActiveDay(key, place), allowFallback:key => canUseFallback(key, place),
-      prayers, config:cfg, timetable:SalahTimetable
+      getDay:key => getActiveDay(key, place), prayers, config:cfg, timetable:SalahTimetable
     });
   }
   function syncAndroidPlan(now) {
@@ -1637,12 +1695,12 @@
       .map(alert => SalahAlerts.androidEvent(alert, cfg));
     const widgetDays = days.flatMap(key => {
       const day = getActiveDay(key, place);
-      if (!day.valid) return [];
+      if (!day.valid || day.sourcePending) return [];
       return [{
         date:key,
         times:names.map(prayer => +day[prayer.key] || 0),
-        estimated:names.map(prayer => !!day.sourceFallback || isEstimated(day, prayer.key)),
-        ishaEnd:ishaHasWindow(day) ? +ishaDeadline(day) : 0,
+        estimated:names.map(prayer => isEstimated(day, prayer.key)),
+        ishaEnd:ishaHasWindow(day) ? +ishaDeadline(day) || 0 : 0,
         sunset:+(day.trueSunset || day.maghrib) || 0,
         hijri:SalahHijri.label(key, cfg.language),
         nextHijri:SalahHijri.label(dayShift(key, 1), cfg.language)
@@ -1658,23 +1716,26 @@
     const ahead = Math.ceil((target - now) / minute);
     const minutes = ahead + (ahead === 1 ? ' minute' : ' minutes');
     if (kind === 'third') {
+      const start = fmt(day.isha);
+      const end = fmt(ishaDeadline(day));
       let title, body;
       if (!day.isha || day.ishaOverlapsFajr) {
-        title = 'Isha time unavailable';
-        body = 'Check your prayer timetable for tonight.';
+        title = translate('Isha time unavailable');
+        body = translate('Check your prayer timetable for tonight.');
+      } else if (ishaConflict(day)) {
+        title = translate('Isha timetable conflict');
+        body = translate('Calculated start: {start}. Selected end: {end}. Check tonight’s timetable.', { start, end });
+      } else if (+day.isha >= target || now < +day.isha) {
+        title = translate('Isha starts at {time}', { time:start });
+        body = +day.isha > target || cfg.ishaLimit === 'third' ?
+          translate('The first third of the night ends at {time}.', { time }) :
+          translate('The preferred time for Isha begins at {time}.', { time });
       } else if (cfg.ishaLimit === 'third') {
-        title = 'Isha time ends in ' + minutes;
-        body = +day.isha >= target ? 'Calculated Isha is at ' + fmt(day.isha) + ' · end time at ' + time + '.' :
-          'Your selected end time is ' + time + '.';
-      } else if (+day.isha > target) {
-        title = 'Isha begins later tonight';
-        body = 'Calculated Isha is at ' + fmt(day.isha) + ' · night marker at ' + time + '.';
-      } else if (+day.isha === target) {
-        title = 'Isha in ' + minutes;
-        body = time;
+        title = translate('Isha time ends in {minutes}', { minutes:translate(minutes) });
+        body = translate('Your selected end time is {time}.', { time });
       } else {
-        title = 'Preferred time for Isha in ' + minutes;
-        body = 'From ' + time + ' if you’re able to delay Isha.';
+        title = translate('Preferred time for Isha begins in {minutes}', { minutes:translate(minutes) });
+        body = translate('The first third of the night ends at {time}.', { time });
       }
       return { title, body, message:title + ' · ' + body };
     }
@@ -2387,7 +2448,8 @@
     const date = dateAtNoonUTC(fastingKey), today = todayKey();
     const { entries:fastingRecords, counts } = fastingLog;
     const totals = { ...emptyCounts, ...counts };
-    const { fasted, due, coveredDates, undatedDue } = fastingBalance(fastingRecords, totals);
+    const completedDates = Object.fromEntries(Object.entries(fastingRecords).filter(([key]) => key <= today));
+    const { fasted, due, coveredDates, undatedDue } = fastingBalance(completedDates, totals);
     const markForDate = key => coveredDates.has(key) ? 'made-up' : fastingRecords[key] || '';
     for (const [key, input] of Object.entries(countInputs)) {
       if (input !== document.activeElement) input.value = totals[key];
@@ -2458,10 +2520,12 @@
     badge.textContent = fastingLabels[mark] || '';
     badge.dataset.status = mark;
     badge.hidden = !mark;
-    $('fastingQuestion').hidden = !!mark;
-    $('fastingMadeUp').hidden = mark !== 'due';
+    const future = fastingKey > today;
+    $('fastingQuestion').hidden = future || !!mark;
+    $('fastingFutureHint').hidden = !future;
+    $('fastingMadeUp').hidden = future || mark !== 'due';
     const makeUpAction = $('logFastingMakeUp');
-    makeUpAction.hidden = mark !== 'make-up' && (fastingKey > today || (!!mark && mark !== 'fasted'));
+    makeUpAction.hidden = future || (!!mark && mark !== 'fasted' && mark !== 'make-up');
     makeUpAction.textContent = mark === 'make-up' ? 'Change to a regular fast' : 'Log as a make-up fast';
     makeUpAction.dataset.fastStatus = mark === 'make-up' ? 'fasted' : 'make-up';
     $('clearFastingEntry').hidden = !mark;
@@ -2514,6 +2578,7 @@
     const button = event.target.closest('[data-fast-status]');
     if (!button || button.closest('[hidden]')) return;
     const mark = button.dataset.fastStatus;
+    if (mark && fastingKey > todayKey()) return;
     const updated = readFastingLog();
     if (mark) updated.entries[fastingKey] = mark;
     else delete updated.entries[fastingKey];
@@ -2587,9 +2652,16 @@
       const current = readFastingLog();
       const restored = { ...entries, ...current.entries };
       const added = Object.keys(restored).length - Object.keys(current.entries).length;
-      writeFastingLog({ entries:restored, counts:current.counts || counts || null });
-      status.textContent = 'Restored ' + added + ' ' + (added === 1 ? 'entry' : 'entries') +
-        (counts && !current.counts ? ' and undated counts.' : '.');
+      const countKeys = Object.keys(emptyCounts);
+      const hasLocalCounts = countKeys.some(key => (current.counts?.[key] ?? 0) > 0);
+      const takesBackupCounts = !!counts && !hasLocalCounts;
+      const countConflict = counts && hasLocalCounts &&
+        countKeys.some(key => (current.counts?.[key] ?? 0) !== (counts[key] ?? 0));
+      writeFastingLog({ entries:restored, counts:takesBackupCounts ? counts : current.counts });
+      const restoredText = 'Restored ' + added + ' ' + (added === 1 ? 'entry' : 'entries') +
+        (takesBackupCounts ? ' and undated counts.' : '.');
+      status.textContent = translate(restoredText) + (countConflict ?
+        ' ' + translate('Kept your current undated counts because the backup has different totals.') : '');
     } catch {
       status.textContent = 'Could not restore the fasting log.';
     }
@@ -2823,7 +2895,13 @@
   if (!openRemembranceLink()) showScreen(location.hash.slice(1));
   cacheAdhansAutomatically();
 
-  window.addEventListener('online', () => { $('offlineIndicator').hidden=true; failedOnline.clear(); loadComparison(); void cacheAdhansAutomatically(); });
+  window.addEventListener('online', () => {
+    $('offlineIndicator').hidden = true;
+    // Retry promptly without making a working fallback provisional again.
+    for (const id of failedOnline.keys()) failedOnline.set(id, 0);
+    loadComparison();
+    void cacheAdhansAutomatically();
+  });
   window.addEventListener('offline', () => { $('offlineIndicator').hidden=false; render(); });
 
   renderQibla();

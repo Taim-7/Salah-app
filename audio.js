@@ -63,6 +63,27 @@
       tones.clear();
     }
 
+    function canPlayFile(blob) {
+      return new Promise(resolve => {
+        const player = new Audio();
+        const url = URL.createObjectURL(blob);
+        const timer = setTimeout(() => finish(false), 8000);
+        function finish(result) {
+          clearTimeout(timer);
+          player.onloadedmetadata = player.onerror = null;
+          player.removeAttribute('src');
+          player.load();
+          URL.revokeObjectURL(url);
+          resolve(result);
+        }
+        player.preload = 'metadata';
+        player.onloadedmetadata = () => finish(Number.isFinite(player.duration) && player.duration > 0);
+        player.onerror = () => finish(false);
+        player.src = url;
+        player.load();
+      });
+    }
+
     function decode(blob) {
       if (decoded?.blob === blob) return decoded.data;
       const data = blob.arrayBuffer().then(bytes => context.decodeAudioData(bytes));
@@ -127,7 +148,7 @@
       return true;
     }
 
-    return { unlock, resume, setLevel, play, stop, chime, ready:() => context?.state === 'running' };
+    return { unlock, resume, setLevel, play, stop, chime, canPlayFile, ready:() => context?.state === 'running' };
   }
 
   root.SalahAudio = { create };

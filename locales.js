@@ -422,6 +422,23 @@ In Safari, tap Share → Add to Home Screen.|في سفاري، اضغط مشار
 In {minutes} minutes|بعد {minutes} دقيقة
 Ireland time|توقيت أيرلندا
 Isha begins later tonight|يبدأ العشاء في وقت لاحق من الليلة
+Isha timetable conflict|تعارض في مواقيت العشاء
+Isha starts at {time}|يبدأ وقت العشاء عند {time}
+Calculated start: {start}. Selected end: {end}. Check tonight’s timetable.|بداية العشاء حسب الحساب: {start}. وقت النهاية الذي اخترته: {end}. راجع جدول الليلة.
+The first third of the night ends at {time}.|ينتهي الثلث الأول من الليل عند {time}.
+The preferred time for Isha begins at {time}.|يبدأ الوقت الأفضل للعشاء عند {time}.
+Preferred time for Isha begins in {minutes}|يبدأ الوقت الأفضل للعشاء بعد {minutes}
+Previous night|الليلة الماضية
+Waiting for AlAdhan. Local times are shown for reference until alerts can be scheduled.|بانتظار مواقيت AlAdhan. تظهر الأوقات المحلية للرجوع إليها حتى تتاح جدولة التنبيهات.
+Applied for this session only. Could not save settings.|طُبّقت الإعدادات لهذه الجلسة فقط. تعذّر حفظها.
+Could not save the language setting.|تعذّر حفظ إعداد اللغة.
+Choose an audio file. Your current sound stays on until the import succeeds.|اختر ملفاً صوتياً. سيبقى الصوت الحالي حتى ينجح الاستيراد.
+Could not read this audio file. Your current sound is unchanged.|تعذّرت قراءة هذا الملف الصوتي. لم يتغيّر صوتك الحالي.
+Audio imported. Your newer sound choice is still on.|استُورد الملف الصوتي. لا يزال آخر صوت اخترته مفعّلاً.
+No custom sound found. Scheduled prayers use the backup adhan.|لا يوجد ملف صوتي مخصّص. تستخدم تنبيهات الصلاة المجدولة الأذان الاحتياطي.
+You can log this day on or after its date.|يمكنك تسجيل صيام هذا اليوم بعد حلول تاريخه.
+Kept your current undated counts because the backup has different totals.|أُبقيت أعدادك غير المؤرخة لأن النسخة الاحتياطية تحتوي على أعداد مختلفة.
+1 minute|دقيقة واحدة
 Isha end time unavailable|نهاية وقت العشاء غير متاحة
 Isha has yet to begin at this time|يبدأ العشاء بعد هذا الموعد
 Isha starts after your selected end time.|يبدأ العشاء بعد وقت النهاية الذي اخترته.

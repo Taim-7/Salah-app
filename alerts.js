@@ -4,19 +4,17 @@
   const minute = 60000;
   const ishaReminderLead = 10 * minute;
 
-  function collect(days, { getDay, allowFallback, prayers, config, timetable }) {
+  function collect(days, { getDay, prayers, config, timetable }) {
     const alerts = [];
     for (const date of days) {
       const day = getDay(date);
-      if (!day.valid || (day.sourceFallback && !allowFallback(date))) continue;
+      if (!day?.valid || day.sourcePending) continue;
       for (const prayer of prayers) {
-        const target = +day[prayer.key];
-        if (!Number.isFinite(target) || !day[prayer.key]) continue;
-        const isha = prayer.key === 'isha';
-        if (isha && (!day.nextFajr || !timetable.ishaHasWindow(day, config.ishaLimit))) continue;
-        const cutoff = isha ? timetable.ishaDeadline(day, config.ishaLimit) : null;
-        const event = { ...prayer, at:day[prayer.key], estimated:timetable.isEstimated(day, prayer.key) };
+        const event = timetable.prayerEvent(day, prayer, config.ishaLimit);
+        if (!event) continue;
+        const target = +event.at;
         const id = date + ':' + prayer.key;
+        const cutoff = prayer.key === 'isha' ? event.end : null;
         alerts.push({ id, date, kind:'start', event, day, target, at:target,
           until:Math.min(cutoff ?? Infinity, target + 2 * minute) });
         if (config.reminderEnabled) alerts.push({

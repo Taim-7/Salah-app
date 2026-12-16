@@ -431,7 +431,7 @@ const readings = [
       ...today, isha:overlaps ? null : today.isha,
       ishaReason:overlaps ? 'This Isha calculation overlaps the following Fajr, so there is no separate Isha time.' : today.ishaReason,
       nextFajr: next.fajr, firstThird, midnight, nightMs: length,
-      nightEstimated: !!(next.fajrFallback || next.providerEstimate),
+      nightEstimated: !!(next.fajrFallback || next.providerEstimate || next.sourceFallback),
       ishaBeyondFirstThird: !!today.isha && !overlaps && today.isha >= firstThird,
       ishaBeyondHalf: !!today.isha && !overlaps && today.isha >= midnight,
       ishaOverlapsFajr: overlaps
@@ -517,24 +517,25 @@ const readings = [
     return today.valid ? solar.withNight(today, taybaOneDay(keyShift(key, 1), lat, lon)) : today;
   }
 
+  function hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle) {
+    const fixed = solar.calculateDay(...parts(key), lat, lon, fajrAngle, ishaAngle, 'crossings');
+    if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
+    const seasonal = taybaOneDay(key, lat, lon);
+    if (!seasonal.valid) return fixed;
+    return {
+      ...fixed, highLatRule:'tayba',
+      fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
+      isha:fixed.isha || seasonal.isha,
+      fajrFallback:!fixed.fajr && !!seasonal.fajr,
+      ishaFallback:!fixed.isha && !!seasonal.isha,
+      fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
+      ishaReason:fixed.isha ? '' : seasonal.ishaReason
+    };
+  }
+
   function hybridTwilightDay(key, lat, lon, fajrAngle, ishaAngle) {
-    function oneDay(date) {
-      const fixed = solar.calculateDay(...parts(date), lat, lon, fajrAngle, ishaAngle, 'crossings');
-      if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
-      const seasonal = taybaOneDay(date, lat, lon);
-      if (!seasonal.valid) return fixed;
-      return {
-        ...fixed, highLatRule:'tayba',
-        fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
-        isha:fixed.isha || seasonal.isha,
-        fajrFallback:!fixed.fajr && !!seasonal.fajr,
-        ishaFallback:!fixed.isha && !!seasonal.isha,
-        fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
-        ishaReason:fixed.isha ? '' : seasonal.ishaReason
-      };
-    }
-    const today = oneDay(key);
-    return today.valid ? solar.withNight(today, oneDay(keyShift(key, 1))) : today;
+    const today = hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle);
+    return today.valid ? solar.withNight(today, hybridTwilightOneDay(keyShift(key, 1), lat, lon, fajrAngle, ishaAngle)) : today;
   }
 
   const timeParts = (zone, date) => Object.fromEntries(
@@ -629,7 +630,7 @@ const readings = [
     return out;
   }
 
-  root.SalahProviders = { taybaDay, taybaOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
+  root.SalahProviders = { taybaDay, taybaOneDay, hybridTwilightOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahProviders;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -639,39 +640,69 @@ const readings = [
   const { SalahSolar: solar, SalahProviders: providers } = root;
   const angles = config => config.method === 'custom' ? [+config.fajrAngle, +config.ishaAngle] :
     config.method.split('-').map(Number);
+  const following = key => providers.keyShift(key, 1);
 
-  function localDay(key, config, source, rule) {
+  function localBaseDay(key, config, source, rule) {
     const { lat, lng } = config;
-    if (source === 'tayba') return providers.taybaDay(key, lat, lng);
+    if (source === 'tayba') return providers.taybaOneDay(key, lat, lng);
     const [fajr, isha] = angles(config);
-    if (rule === 'tayba') return providers.hybridTwilightDay(key, lat, lng, fajr, isha);
-    return solar.calculateFullDay(new Date(`${key}T12:00:00Z`), lat, lng, fajr, isha, rule);
+    if (rule === 'tayba') return providers.hybridTwilightOneDay(key, lat, lng, fajr, isha);
+    return solar.calculateDay(...key.split('-').map(Number), lat, lng, fajr, isha, rule);
   }
 
-  function aladhanDay(local, today, next) {
-    const fajr = today.fajr < local.sunrise ? today.fajr : null;
-    const isha = today.isha > local.maghrib ? today.isha : null;
-    return solar.withNight({
-      ...today, fajr, isha, sunrise: local.sunrise, dhuhr: local.dhuhr, asr: local.asr, maghrib: local.maghrib,
-      trueSunset: local.trueSunset, solarNoon: local.solarNoon,
-      fajrReason: fajr ? '' : 'AlAdhan Fajr is at or after the local sunrise time.',
-      ishaReason: isha ? '' : 'AlAdhan Isha does not follow the local sunset time.'
-    }, next);
+  function sourceDay(local, online, { useOnline = false, allowFallback = true } = {}) {
+    if (!local?.valid || !useOnline) return local;
+    if (!online?.valid) return { ...local, sourceFallback:true, sourcePending:!allowFallback };
+
+    const fajr = online.fajr && online.fajr < local.sunrise ? online.fajr : null;
+    const isha = online.isha && online.isha > local.maghrib ? online.isha : null;
+    return {
+      ...local, ...online, fajr, isha, sunrise:local.sunrise, dhuhr:local.dhuhr, asr:local.asr,
+      maghrib:local.maghrib, trueFajr:fajr, fajrFallback:false, ishaFallback:false,
+      fajrReason:fajr ? '' : 'AlAdhan Fajr is at or after the local sunrise time.',
+      ishaReason:isha ? '' : 'AlAdhan Isha does not follow the local sunset time.'
+    };
+  }
+
+  function completeDay(today, next) {
+    return today?.valid ? solar.withNight(today, next?.sourcePending ? null : next) : today;
+  }
+
+  function localDay(key, config, source, rule) {
+    return completeDay(localBaseDay(key, config, source, rule),
+      localBaseDay(following(key), config, source, rule));
   }
 
   function isEstimated(day, name) {
-    return !!day[name] && ((name === 'fajr' && (day.fajrFallback || day.providerEstimate)) ||
-      (name === 'isha' && (day.ishaFallback || day.providerEstimate)));
+    if (name === 'fajr') return !!(day.fajr && (day.fajrFallback || day.providerEstimate || day.sourceFallback));
+    if (name === 'isha') return !!(day.isha && (day.ishaFallback || day.providerEstimate || day.sourceFallback));
+    return false;
   }
 
   const ishaDeadline = (day, limit) => limit === 'third' ? day.firstThird : day.midnight;
 
-  function ishaHasWindow(day, limit) {
+  function ishaConflict(day, limit) {
     const deadline = ishaDeadline(day, limit);
-    return !!day.isha && !day.ishaOverlapsFajr && (!deadline || day.isha < deadline);
+    return !!(day.isha && deadline && day.isha >= deadline);
   }
 
-  root.SalahTimetable = { angles, localDay, aladhanDay, isEstimated, ishaDeadline, ishaHasWindow };
+  function ishaHasWindow(day, limit) {
+    return !!day.isha && !day.ishaOverlapsFajr && !ishaConflict(day, limit);
+  }
+
+  function prayerEvent(day, prayer, limit) {
+    if (!day?.valid || day.sourcePending || prayer.key === 'sunrise' || !day[prayer.key] ||
+        (prayer.key === 'isha' && !ishaHasWindow(day, limit))) return null;
+    const end = prayer.key === 'isha' ? ishaDeadline(day, limit) :
+      day[{ fajr:'sunrise', dhuhr:'asr', asr:'maghrib', maghrib:'isha' }[prayer.key]];
+    const twilightFallback = day.sourceFallback && (prayer.key === 'fajr' || prayer.key === 'isha');
+    return { ...prayer, at:day[prayer.key], end, estimated:isEstimated(day, prayer.key), sourceFallback:!!twilightFallback };
+  }
+
+  root.SalahTimetable = {
+    angles, localBaseDay, localDay, sourceDay, completeDay, isEstimated, ishaDeadline,
+    ishaConflict, ishaHasWindow, prayerEvent
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahTimetable;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -775,13 +806,11 @@ function prayerTimeline(key, days, limit, now, zone) {
   const names = prayerNames.map(([name]) => name);
   const lookup = day => {
     if (!day?.valid) return [];
-    const ishaEnd = SalahTimetable.ishaDeadline(day, limit);
-    const times = [day.sunrise, null, day.asr, day.maghrib, day.isha, ishaEnd];
-    return names.map((name, index) => ({
-      name, at:day[name], end:times[index],
-      prayer:name !== 'sunrise' && (name !== 'isha' || SalahTimetable.ishaHasWindow(day, limit)),
-      estimated:!!day.localFallback || SalahTimetable.isEstimated(day, name)
-    }));
+    return names.map(name => {
+      const event = SalahTimetable.prayerEvent(day, { key:name }, limit);
+      return { name, at:day[name], end:event?.end,
+        prayer:!!event, estimated:SalahTimetable.isEstimated(day, name) };
+    });
   };
   const rows = lookup(today);
   const all = [...lookup(yesterday), ...rows, ...lookup(tomorrow)];
@@ -791,38 +820,33 @@ function prayerTimeline(key, days, limit, now, zone) {
   const nextMidnight = SalahProviders.localToUtc(SalahProviders.keyShift(key, 1), 0, 0, zone);
   const changes = [nextMidnight, current?.end, upcoming[0]?.at].filter(date => date > now);
   return { key, zone, now, rows, current, next:upcoming[0], later:upcoming.slice(1,3),
-    fallback:!!today?.localFallback, refreshAt:new Date(Math.min(...changes, +now + 30 * 60000) + 1000), day:today };
+    fallback:!!today?.sourceFallback, refreshAt:new Date(Math.min(...changes, +now + 30 * 60000) + 1000), day:today };
 }
 
-function localWidgetDay(key, profile) {
+function localWidgetBaseDay(key, profile) {
   const source = profile.activeSource === 'tayba' ? 'tayba' : 'angles';
-  return SalahTimetable.localDay(key, profile, source, profile.highLatRule);
+  return SalahTimetable.localBaseDay(key, profile, source, profile.highLatRule);
 }
 
 async function loadPrayerTimeline(profile, now) {
   const zone = profile.timeZone;
   const key = widgetDateKey(now, zone);
   const keys = [-1, 0, 1, 2].map(offset => SalahProviders.keyShift(key, offset));
-  const online = profile.activeSource === 'moonsighting' ? await readMoonsighting(profile, keys, now) : [];
-  const localDays = keys.slice(0, 3).map(date => localWidgetDay(date, profile));
-  const days = localDays.map((local, index) => {
-    if (online[index]) {
-      const next = online[index + 1] || {
-        ...(localDays[index + 1] || localWidgetDay(keys[index + 1], profile)), fajrFallback:true
-      };
-      return SalahTimetable.aladhanDay(local, online[index], next);
-    }
-    return online.length ? { ...local, localFallback:true } : local;
-  });
+  const useOnline = profile.activeSource === 'moonsighting';
+  const online = useOnline ? await readMoonsighting(profile, keys, now) : [];
+  const resolved = keys.map((date, index) =>
+    SalahTimetable.sourceDay(localWidgetBaseDay(date, profile), online[index], { useOnline }));
+  const days = resolved.slice(0, 3).map((day, index) => SalahTimetable.completeDay(day, resolved[index + 1]));
   return prayerTimeline(key, days, profile.ishaLimit, now, zone);
 }
 
 async function loadRemembranceDay(profile, now) {
   const key = widgetDateKey(now, profile.timeZone);
-  const local = localWidgetDay(key, profile);
-  if (profile.activeSource !== 'moonsighting') return local;
+  const local = localWidgetBaseDay(key, profile);
+  const useOnline = profile.activeSource === 'moonsighting';
+  if (!useOnline) return local;
   const [online] = await readMoonsighting(profile, [key], now);
-  return online?.fajr < local.sunrise ? { fajr:online.fajr, asr:local.asr } : local;
+  return SalahTimetable.sourceDay(local, online, { useOnline });
 }
 
 function samplePrayers() {

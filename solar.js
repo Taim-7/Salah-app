@@ -227,7 +227,7 @@
       ...today, isha:overlaps ? null : today.isha,
       ishaReason:overlaps ? 'This Isha calculation overlaps the following Fajr, so there is no separate Isha time.' : today.ishaReason,
       nextFajr: next.fajr, firstThird, midnight, nightMs: length,
-      nightEstimated: !!(next.fajrFallback || next.providerEstimate),
+      nightEstimated: !!(next.fajrFallback || next.providerEstimate || next.sourceFallback),
       ishaBeyondFirstThird: !!today.isha && !overlaps && today.isha >= firstThird,
       ishaBeyondHalf: !!today.isha && !overlaps && today.isha >= midnight,
       ishaOverlapsFajr: overlaps
