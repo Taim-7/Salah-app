@@ -362,6 +362,16 @@ Compass|البوصلة
 Compass paused|البوصلة متوقفة مؤقتاً
 Compass reading is weak|إشارة البوصلة ضعيفة
 Compass reading jumped|تغيّرت قراءة البوصلة فجأة
+Compass is settling|جارٍ تثبيت قراءة البوصلة
+Keep your phone flat.|أبقِ هاتفك أفقياً.
+Keep your phone flat and still.|أبقِ هاتفك أفقياً وثابتاً.
+Keep your phone flat and still. If it stays stuck, tap Restart compass.|أبقِ هاتفك أفقياً وثابتاً. إذا ظلت القراءة متوقفة، اضغط إعادة تشغيل البوصلة.
+Keep your phone flat and still. If it keeps shifting, try taking off a magnetic case.|أبقِ هاتفك أفقياً وثابتاً. إذا استمر تغيّر القراءة، جرّب نزع الغطاء المغناطيسي.
+Compass direction unavailable|تعذّر تحديد الاتجاه بالبوصلة
+Compass estimate|قراءة تقريبية للبوصلة
+Use this as a guide. The bearings are below.|هذه قراءة تقريبية. زوايا القبلة أدناه.
+Keep the screen facing up.|اجعل الشاشة نحو الأعلى.
+Move your phone a little and hold it still.|حرّك هاتفك قليلاً ثم ثبّته.
 Compass unavailable|البوصلة غير متاحة
 Connect to the internet to download the adhan for scheduled playback.|اتصل بالإنترنت لتنزيل الأذان وتشغيله في المواعيد المحددة.
 Cool slate|رمادي بارد
