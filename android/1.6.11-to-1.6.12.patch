@@ -1,0 +1,1154 @@
+diff --git a/app/src/main/java/app/salah/prayer/CompassPulse.java b/app/src/main/java/app/salah/prayer/CompassPulse.java
+index 3be554e..09d9323 100644
+--- a/app/src/main/java/app/salah/prayer/CompassPulse.java
++++ b/app/src/main/java/app/salah/prayer/CompassPulse.java
+@@ -14,13 +14,13 @@ import android.view.View;
+ /** Brief compass guidance and a distinctly different one-shot alignment signature. */
+ final class CompassPulse {
+     private static final long[] ALIGNMENT_PATTERN = {0, 45, 95, 110};
+-    private static final int GUIDE_LENGTH = 32;
++    private static final int GUIDE_LENGTH = 16;
+     private static final int NEAR_LENGTH = 72;
+     private static final int GUIDE = 0, NEAR = 1, ALIGNMENT = 2;
+     private static final int ALIGNMENT_LENGTH = 250;
+     private Vibrator active;
+     private long end;
+-    private long lastGuide = -160;
++    private long lastGuide = -56;
+     private long lastNear = -1000;
+     private long lastAlignment = -1500;
+ 
+@@ -31,7 +31,7 @@ final class CompassPulse {
+     void guide(View view) {
+         long now = SystemClock.elapsedRealtime();
+         // Secondary safety bound in case the web process submits duplicate requests.
+-        if (playing() || now - lastGuide < 160 || now - lastAlignment < ALIGNMENT_LENGTH) return;
++        if (playing() || now - lastGuide < 56 || now - lastAlignment < ALIGNMENT_LENGTH) return;
+         if (vibrate(view, now, GUIDE)) lastGuide = now;
+     }
+ 
+@@ -67,7 +67,7 @@ final class CompassPulse {
+             }
+             if (motor == null || !motor.hasVibrator()) return false;
+             int length = cue == ALIGNMENT ? ALIGNMENT_LENGTH : cue == NEAR ? NEAR_LENGTH : GUIDE_LENGTH;
+-            int intensity = cue == NEAR ? 195 : 135;
++            int intensity = cue == NEAR ? 195 : 156;
+             VibrationEffect effect = cue == ALIGNMENT
+                     ? VibrationEffect.createWaveform(ALIGNMENT_PATTERN, -1)
+                     : VibrationEffect.createOneShot(length,
+@@ -91,7 +91,7 @@ final class CompassPulse {
+ 
+     void reset() {
+         stop();
+-        lastGuide = -160;
++        lastGuide = -56;
+         lastNear = -1000;
+         lastAlignment = -1500;
+     }
+diff --git a/app/src/main/java/app/salah/prayer/DeviceInputs.java b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+index 484d2ab..9a05c10 100644
+--- a/app/src/main/java/app/salah/prayer/DeviceInputs.java
++++ b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+@@ -30,12 +30,21 @@ final class DeviceInputs implements SensorEventListener {
+     private final SensorManager sensors;
+     private LocationListener tracking;
+     private Runnable locationTimeout;
++    private static final int UNKNOWN_ACCURACY = Integer.MIN_VALUE;
++    private static final long MAX_EVENT_AGE = 240_000_000L;
++    private static final long FIELD_FRESH = 550_000_000L;
++    private static final double FLAT_ENOUGH = Math.cos(Math.toRadians(20));
+     private int compassRun;
+-    private long lastHeading, lastMotion, lastMagneticSample;
+-    private long lastUsableHeading;
++    private Sensor headingSensor, magneticSensor;
++    private int headingStatus = UNKNOWN_ACCURACY, magneticStatus = UNKNOWN_ACCURACY;
++    private long compassStarted, lastHeading, lastMotion, lastMagneticSample;
++    private long lastUsableHeading, usableSince;
+     private double magneticStrength;
+-    private boolean compassOn;
++    private boolean compassOn, weakMagnetic;
+     private final float[] rotation = new float[9];
++    private final float[] magneticRotation = new float[9];
++    private final float[] gravity = new float[3];
++    private final float[] magnetic = new float[3];
+     private final float[] screenRotation = new float[9];
+     private final float[] orientation = new float[3];
+ 
+@@ -131,58 +140,127 @@ final class DeviceInputs implements SensorEventListener {
+ 
+     void startCompass(int run) {
+         stopCompass();
+-        Sensor heading = sensors.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+-        if (heading == null || !sensors.registerListener(this, heading, SensorManager.SENSOR_DELAY_GAME)) {
++        compassRun = run;
++        if (!subscribeHeading(Sensor.TYPE_ROTATION_VECTOR) &&
++                !subscribeHeading(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)) {
+             send.accept(Wire.json("type", "compass", "run", run, "status", "missing"));
+             return;
+         }
+-        compassRun = run;
++        compassStarted = SystemClock.elapsedRealtimeNanos();
+         compassOn = true;
+-        Sensor gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+-        if (gyro != null) sensors.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME);
+-        Sensor magnetometer = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+-        if (magnetometer != null) sensors.registerListener(this, magnetometer, SensorManager.SENSOR_DELAY_UI);
++        subscribe(Sensor.TYPE_GYROSCOPE);
++        magneticSensor = subscribe(Sensor.TYPE_MAGNETIC_FIELD);
++    }
++
++    private Sensor subscribe(int type) {
++        Sensor sensor = sensors == null ? null : sensors.getDefaultSensor(type);
++        return sensor != null && sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
++                ? sensor : null;
++    }
++
++    private boolean subscribeHeading(int type) {
++        headingSensor = subscribe(type);
++        return headingSensor != null;
+     }
+ 
+     void stopCompass() {
+         if (compassOn) sensors.unregisterListener(this);
+-        compassOn = false;
+-        lastHeading = lastMotion = lastMagneticSample = lastUsableHeading = 0;
++        compassOn = weakMagnetic = false;
++        headingSensor = magneticSensor = null;
++        headingStatus = magneticStatus = UNKNOWN_ACCURACY;
++        compassStarted = lastHeading = lastMotion = lastMagneticSample = lastUsableHeading = usableSince = 0;
+     }
+ 
+     boolean canConfirmCompass(int run, double sampleMillis) {
+         long now = SystemClock.elapsedRealtimeNanos();
+-        double age = now / 1_000_000.0 - sampleMillis;
+-        return compassOn && run == compassRun && lastUsableHeading > 0
+-                && now >= lastUsableHeading && now - lastUsableHeading <= 750_000_000L
+-                && age >= 0 && age <= 750;
++        // The WebView may still have a queued request when native readings turn bad.
++        double sample = sampleMillis * 1_000_000.0;
++        return compassOn && run == compassRun && usableSince > 0
++                && now >= lastUsableHeading && now - lastUsableHeading <= 330_000_000L
++                && sample >= usableSince - 1 && sample <= lastUsableHeading + 1
++                && now - sample <= 330_000_000L && lastUsableHeading - sample <= 140_000_000L;
++    }
++
++    private void interruptUsable() {
++        lastUsableHeading = usableSince = 0;
++    }
++
++    private void reportWeak() {
++        interruptUsable();
++        send.accept(Wire.json("type", "compass", "run", compassRun, "status", "weak",
++                "receivedAt", SystemClock.elapsedRealtimeNanos() / 1_000_000.0));
++    }
++
++    private static boolean knownWeak(int status) {
++        return status >= SensorManager.SENSOR_STATUS_NO_CONTACT && status <= SensorManager.SENSOR_STATUS_ACCURACY_LOW;
++    }
++
++    private static int statusFor(int eventStatus, int latestReport) {
++        // Some hardware omits this per-sample field. An actual accuracy callback
++        // still distinguishes NO_CONTACT from the absence of a status report.
++        if (knownWeak(latestReport)) return latestReport;
++        return eventStatus >= SensorManager.SENSOR_STATUS_UNRELIABLE &&
++                eventStatus <= SensorManager.SENSOR_STATUS_ACCURACY_HIGH ? eventStatus : latestReport;
++    }
++
++    private static boolean finiteThree(float[] values) {
++        return values.length >= 3 && Float.isFinite(values[0]) && Float.isFinite(values[1]) && Float.isFinite(values[2]);
+     }
+ 
+     @Override
+     public void onSensorChanged(SensorEvent event) {
+         if (!compassOn) return;
++        long received = SystemClock.elapsedRealtimeNanos();
++        long age = received - event.timestamp;
++        if (event.timestamp < compassStarted || age < 0 || age > MAX_EVENT_AGE) return;
+         double time = event.timestamp / 1_000_000.0;
+         int type = event.sensor.getType();
+-        if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+-            double strength = Math.hypot(Math.hypot(event.values[0], event.values[1]), event.values[2]);
+-            if (Double.isFinite(strength)) {
+-                magneticStrength = strength;
+-                lastMagneticSample = event.timestamp;
++        if (event.sensor == magneticSensor) {
++            if (event.timestamp <= lastMagneticSample) return;
++            int status = statusFor(event.accuracy, magneticStatus);
++            boolean weak = knownWeak(status);
++            if (weak && !weakMagnetic) reportWeak();
++            weakMagnetic = weak;
++            if (!finiteThree(event.values)) {
++                lastMagneticSample = 0;
++                reportWeak();
++                return;
+             }
++            System.arraycopy(event.values, 0, magnetic, 0, 3);
++            magneticStrength = Math.hypot(Math.hypot(magnetic[0], magnetic[1]), magnetic[2]);
++            lastMagneticSample = event.timestamp;
+             return;
+         }
+         if (type == Sensor.TYPE_GYROSCOPE) {
+-            if (event.timestamp - lastMotion < 18_000_000L || !Float.isFinite(event.values[2])) return;
++            if (event.timestamp - lastMotion < 14_000_000L || !finiteThree(event.values)) return;
+             lastMotion = event.timestamp;
+             send.accept(Wire.json("type", "compass", "run", compassRun, "status", "motion",
+                     "time", time, "rate", Math.toDegrees(event.values[2])));
+             return;
+         }
+-
+-        if (type != Sensor.TYPE_ROTATION_VECTOR || event.timestamp - lastHeading < 28_000_000L) return;
+-        lastHeading = event.timestamp;
+-        lastUsableHeading = 0;
++        // Inspect bad accuracy/tilt immediately, even on a frame otherwise skipped
++        // for UI rate limiting.
++        if (event.sensor != headingSensor || event.timestamp <= lastHeading) return;
++        int status = statusFor(event.accuracy, headingStatus);
++        Double accuracy = event.values.length > 4 && Float.isFinite(event.values[4]) && event.values[4] > 0
++                ? Math.toDegrees(event.values[4]) : null;
++        if (!finiteThree(event.values) || (event.values.length > 3 && !Float.isFinite(event.values[3]))) {
++            reportWeak();
++            return;
++        }
++        double norm = event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2];
++        if (event.values.length > 3) norm += event.values[3] * event.values[3];
++        if (norm > 1.07 || (event.values.length > 3 && norm < .93)) {
++            reportWeak();
++            return;
++        }
+         SensorManager.getRotationMatrixFromVector(rotation, event.values);
++        boolean portrait = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
++        boolean basicUsable = portrait && rotation[8] >= FLAT_ENOUGH && !knownWeak(status) && !weakMagnetic
++                && (accuracy == null || accuracy <= 13);
++        if (!basicUsable) interruptUsable();
++        if (event.timestamp - lastHeading < 24_000_000L) return;
++        lastHeading = event.timestamp;
+         int display = activity.getWindowManager().getDefaultDisplay().getRotation();
+         int x = SensorManager.AXIS_X;
+         int y = SensorManager.AXIS_Y;
+@@ -202,27 +280,61 @@ final class DeviceInputs implements SensorEventListener {
+             default:
+                 break;
+         }
+-        SensorManager.remapCoordinateSystem(rotation, x, y, screenRotation);
+-        SensorManager.getOrientation(screenRotation, orientation);
+-        double heading = (Math.toDegrees(orientation[0]) + 360) % 360;
+-        Double accuracy = null;
+-        if (event.accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE) accuracy = -1.0;
+-        else if (event.values.length > 4 && Float.isFinite(event.values[4]) && event.values[4] >= 0) {
+-            accuracy = Math.toDegrees(event.values[4]);
++        double heading = azimuth(rotation, x, y);
++        if (!Double.isFinite(heading) || !Float.isFinite(rotation[8])) {
++            reportWeak();
++            return;
+         }
+-        if (!Double.isFinite(heading) || !Float.isFinite(rotation[8])) return;
+-        boolean portrait = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
+-        if (portrait && rotation[8] >= Math.cos(Math.toRadians(20))
+-                && (accuracy == null || (accuracy >= 0 && accuracy <= 20))) {
++        if (basicUsable) {
++            if (usableSince == 0 || event.timestamp - lastUsableHeading > 240_000_000L) usableSince = event.timestamp;
+             lastUsableHeading = event.timestamp;
+         }
+-        Double recentStrength = lastMagneticSample > 0 && Math.abs(event.timestamp - lastMagneticSample) <= 750_000_000L
+-                ? magneticStrength : null;
++        long magneticAge = event.timestamp - lastMagneticSample;
++        Double fieldAge = lastMagneticSample > 0 ? Math.abs(magneticAge) / 1_000_000.0 : null;
++        Double fieldStrength = null, fieldDip = null, magneticHeading = null;
++        if (fieldAge != null && Math.abs(magneticAge) <= FIELD_FRESH && magneticStrength > 0) {
++            fieldStrength = magneticStrength;
++            // The fused vector supplies tilt; raw magnetic readings provide a separate
++            // cross-check on its azimuth, not a second estimate of true north.
++            for (int i = 0; i < 3; i++) gravity[i] = rotation[6 + i] * SensorManager.STANDARD_GRAVITY;
++            double vertical = -(magnetic[0] * rotation[6] + magnetic[1] * rotation[7] + magnetic[2] * rotation[8]);
++            fieldDip = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, vertical / magneticStrength))));
++            if (Math.abs(magneticAge) <= 90_000_000L &&
++                    SensorManager.getRotationMatrix(magneticRotation, null, gravity, magnetic)) {
++                magneticHeading = azimuth(magneticRotation, x, y);
++                if (!Double.isFinite(magneticHeading)) magneticHeading = null;
++            }
++        }
+         send.accept(Wire.json("type", "compass", "run", compassRun, "status", "heading",
+-                "time", time, "heading", heading, "rotation", display, "portrait", portrait,
+-                "level", rotation[8], "accuracy", accuracy, "fieldMicrotesla", recentStrength));
++                "time", time, "receivedAt", received / 1_000_000.0, "heading", heading,
++                "rotation", display, "portrait", portrait, "level", rotation[8], "accuracy", accuracy,
++                "quality", status == UNKNOWN_ACCURACY ? null : status, "weakMagnetic", weakMagnetic,
++                "fieldAge", fieldAge, "fieldTime", lastMagneticSample > 0 ? lastMagneticSample / 1_000_000.0 : null,
++                "fieldMicrotesla", fieldStrength, "fieldDip", fieldDip,
++                "magneticHeading", magneticHeading));
++    }
++
++    private double azimuth(float[] matrix, int x, int y) {
++        if (!SensorManager.remapCoordinateSystem(matrix, x, y, screenRotation)) return Double.NaN;
++        SensorManager.getOrientation(screenRotation, orientation);
++        return (Math.toDegrees(orientation[0]) + 360) % 360;
+     }
+ 
+     @Override
+-    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
++    public void onAccuracyChanged(Sensor sensor, int accuracy) {
++        if (!compassOn || accuracy < SensorManager.SENSOR_STATUS_NO_CONTACT ||
++                accuracy > SensorManager.SENSOR_STATUS_ACCURACY_HIGH) return;
++        int previous;
++        if (sensor == headingSensor) {
++            previous = headingStatus;
++            headingStatus = accuracy;
++        } else if (sensor == magneticSensor) {
++            previous = magneticStatus;
++            magneticStatus = accuracy;
++            weakMagnetic = knownWeak(accuracy);
++        } else {
++            return;
++        }
++        if (knownWeak(accuracy) && accuracy != previous) reportWeak();
++    }
+ }
+diff --git a/web/app.js b/web/app.js
+index f2c0494..47da71a 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1770,18 +1770,19 @@
+   const compassAudio = native ? SalahAudio.create(100) : audio;
+   const alignmentLimit = 2;
+   const nearFeedbackLimit = 5.5;
+-  const approachClick = [[1040, 0, .048, .034]];
++  const tooth = [[1700, 0, .018, .19, .0015]];
++  const twoTeeth = [...tooth, [1420, .026, .015, .14, .0015]];
+   const nearNote = [[580, 0, .14, .105]];
+   const levelLimit = Math.cos(25 * Math.PI / 180);
+-  const androidLevelLimit = Math.cos(20 * Math.PI / 180);
+-  const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
+-  const headingFilter = createHeadingFilter(native ? 3 : 5, !!native);
+-  const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit) : null;
+-  const androidGuide = native ? SalahCompass.createGuideCue(alignmentLimit) : null;
+-  const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 120) : null;
+-  let lastApproachDistance = Infinity, guideHold = -Infinity;
++  const { createHeadingFilter, signedTurn, qiblaGeodesic, androidHeadingTimeout } = SalahCompass;
++  const headingFilter = createHeadingFilter();
++  const androidHeading = native ? SalahCompass.createAndroidHeadingGate() : null;
++  const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit, 1, 1500, 75) : null;
++  const androidGuide = native ? SalahCompass.createTurnDetents() : null;
++  const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 85) : null;
++  let guideHold = -Infinity;
+   let pulseUntil = -Infinity, compassFocused = true;
+-  let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
++  let compassReading = null, magneticVariation = null, magneticField = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
+   let compassAudioReady = null, compassFailure = '', compassProblem = '';
+@@ -1793,7 +1794,7 @@
+   let compassCueDistance = null, compassTickAt = -Infinity;
+   function playCompassChime(notes) {
+     if (!cfg.qiblaSound || (native && !compassFocused)) return;
+-    if (compassAudio.chime(notes)) return;
++    if (compassAudio.chime(notes) || native) return; // No delayed native cue after its reading goes stale.
+     const run = compassRun;
+     const stillOnCompass = () => run === compassRun && cfg.qiblaSound && !$('qiblaPanel').hidden &&
+       !document.hidden && (!native || compassFocused);
+@@ -1833,7 +1834,7 @@
+     if (compassProblem === problem) return;
+     compassProblem = problem;
+     clearTimeout(compassProblemTimer);
+-    if (problem && (!native || problem !== 'jump')) compassProblemTimer = setTimeout(() => announceCompassIssue(problem), 1400);
++    if (problem && !native) compassProblemTimer = setTimeout(() => announceCompassIssue(problem), 1400);
+   }
+ 
+   function compassPoint(degrees, radius) {
+@@ -1853,8 +1854,9 @@
+   function resetMagneticCorrection() {
+     variationKey = '';
+     magneticVariation = null;
+-    expectedMagneticStrength = null;
++    magneticField = null;
+     variationFailed = false;
++    if (native && qiblaCompassOn) dropAndroidHeading('checking');
+   }
+ 
+   function renderQiblaReference(target) {
+@@ -1881,33 +1883,36 @@
+       androidAlignment?.reset();
+       androidGuide?.reset();
+       androidNear?.reset();
+-      lastApproachDistance = Infinity;
+-      if (native && performance.now() < pulseUntil) {
+-        native.send('cancelCompassPulse');
+-        pulseUntil = -Infinity;
+-      }
++      if (native) stopAndroidCues();
+       checkCompassProblem('');
+       return;
+     }
+     const heading = compassReading?.heading;
+     const accuracy = compassReading?.accuracy;
+     const knownAccuracy = Number.isFinite(accuracy) && accuracy >= 0;
++    const canConfirmAlignment = !native || (knownAccuracy && accuracy <= 10.02);
+     const approximate = !knownAccuracy || accuracy > 10 || !compassReading?.levelKnown;
+     const correction = Number.isFinite(magneticVariation);
+     const validHeading = Number.isFinite(heading);
+-    const live = qiblaCompassOn && validHeading && correction;
++    const nativeFresh = !native || (compassFocused && !document.hidden &&
++      performance.now() - compassReading?.arrival <= androidHeadingTimeout);
++    const live = qiblaCompassOn && validHeading && correction && nativeFresh;
+     const waitingForHeading = (qiblaCompassOn || compassStarting) && !live;
+     if (live) lastCompassRotation = norm360(heading + magneticVariation);
+-    const rotation = qiblaCompassOn ? lastCompassRotation : 0;
++    const rotation = (native ? live : qiblaCompassOn) ? lastCompassRotation : 0;
+     const direction = signedTurn(rotation, qiblaTarget.bearing);
+     const difference = Math.abs(direction);
+     const near = difference <= 15;
+     // Round close readings up so the display agrees with the green threshold.
+     const angle = near ? Math.ceil((difference - 1e-9) * 10) / 10 : Math.round(difference);
+     const inRange = difference <= alignmentLimit + 1e-9;
+-    const aligned = live && inRange;
++    const rawDifference = native && Number.isFinite(compassReading?.rawHeading) && correction
++      ? Math.abs(signedTurn(norm360(compassReading.rawHeading + magneticVariation), qiblaTarget.bearing)) : difference;
++    const aligned = live && inRange && canConfirmAlignment &&
++      (!native || (compassReading.steady && rawDifference <= alignmentLimit + 1e-9));
+     const turn = direction < 0 ? 'left' : 'right';
+-    const jumped = qiblaCompassOn && !!compassReading?.jumped;
++    const reason = compassReading?.reason || '';
++    const jumped = qiblaCompassOn && (native ? reason === 'jump' : !!compassReading?.jumped);
+     const problem = qiblaCompassOn && compassReading && !compassReading.tilted
+       ? (compassReading.interfered ? 'interference' :
+         jumped ? 'jump' : !validHeading ? 'accuracy' : !correction && variationFailed ? 'correction' : '')
+@@ -1918,6 +1923,31 @@
+     if (compassFailure) {
+       state = 'weak'; cue = 'Compass unavailable'; mark = '!';
+       help = compassFailure;
++    } else if (native && qiblaCompassOn && !live) {
++      state = 'waiting'; mark = '…';
++      cue = 'Checking compass';
++      help = 'Hold the phone flat, away from metal.';
++      if (reason === 'tilt') {
++        cue = compassReading?.portrait === false ? 'Turn your phone upright' : 'Hold your phone flat';
++        help = 'Keep the screen facing upwards.';
++      } else if (reason === 'disagree') {
++        state = 'weak'; cue = 'Compass readings disagree';
++        help = 'Move away from metal and magnetic cases.';
++      } else if (reason === 'interference') {
++        state = 'weak'; cue = 'Possible magnetic interference';
++        help = 'Move away from metal and magnetic cases.';
++      } else if (reason === 'calibrate') {
++        state = 'weak'; cue = 'Calibrate your compass';
++        help = 'The phone has not reported a reliable direction yet.';
++      } else if (reason === 'jump') {
++        cue = 'Compass settling'; help = 'Guidance resumes once the reading is stable.';
++      } else if (reason === 'stale' || !compassFocused) {
++        cue = 'Waiting for a fresh reading'; help = 'Guidance resumes once the reading is stable.';
++      } else if (reason === 'estimate') {
++        cue = 'Phone accuracy unknown'; help = 'The phone has not reported a reliable direction yet.';
++      } else if (!correction && variationFailed) {
++        state = 'weak'; cue = 'Magnetic correction unavailable'; help = 'Use the true bearing below.';
++      }
+     } else if (compassStarting || (qiblaCompassOn && !compassReading)) {
+       state = 'waiting'; cue = compassStarting ? 'Waiting for permission' : 'Finding your heading'; mark = '…';
+       help = headingExpired ? 'Move the phone slightly to refresh the reading.' : 'Hold the phone flat, away from metal.';
+@@ -1939,10 +1969,10 @@
+         'Use the true bearing below.';
+     } else if (live) {
+       state = aligned ? 'aligned' : near ? 'near' : 'turn';
+-      cue = inRange ? (approximate || !aligned ? 'Approximate alignment' : 'Heading aligned') + ' · ' + angle + '° off' :
+-        native && difference <= nearFeedbackLimit ? 'Nearly aligned' + ' · ' + angle + '° off' :
++      cue = inRange ? ((!native && approximate) || !aligned ? 'Approximate alignment' : 'Heading aligned') + ' · ' + angle + '° off' :
++        native && difference <= nearFeedbackLimit && canConfirmAlignment ? 'Nearly aligned' + ' · ' + angle + '° off' :
+         near ? 'A little to the ' + turn : 'Turn ' + turn + ' ' + angle + '°';
+-      mark = inRange ? (aligned && !approximate ? '✓' : '≈') : direction < 0 ? '↶' : '↷';
++      mark = inRange ? (aligned && (native || !approximate) ? '✓' : '≈') : direction < 0 ? '↶' : '↷';
+       help = !knownAccuracy ? 'This device gives no compass accuracy estimate.' :
+         approximate ? 'Approximate guide. Check the bearings below.' :
+           native && inRange && !compassReading.steady ? 'Hold your phone flat and still.' : 'Hold your phone flat.';
+@@ -1961,12 +1991,17 @@
+     if ($('qiblaCue').textContent !== translate(cue)) $('qiblaCue').textContent = translate(cue);
+     if ($('qiblaAccuracy').textContent !== translate(help)) $('qiblaAccuracy').textContent = translate(help);
+     $('qiblaAccuracy').hidden = !help;
++    if (native) {
++      const calibration = $('qiblaCalibration');
++      calibration.hidden = !waitingForHeading || (!correction && variationFailed);
++      calibration.dataset.state = ['calibrate','interference','disagree','estimate'].includes(reason) ? 'calibrating' : 'checking';
++    }
+     $('qiblaTurnAngle').textContent = waitingForHeading ? '—' : (live ? angle : qiblaTarget.bearing.toFixed(1)) + '°';
+     $('qiblaTurnLabel').textContent = live ? (inRange ? 'From Qibla' : 'Turn ' + turn) :
+       waitingForHeading ? 'Compass paused' : 'From true north';
+     if (qiblaCompassOn) $('startCompass').textContent = jumped && !native ? 'Restart compass' : 'Stop compass';
+-    $('qiblaPrecisionRow').hidden = !compassReading || compassReading.tilted || compassReading.interfered ||
+-      jumped || (!knownAccuracy && validHeading);
++    $('qiblaPrecisionRow').hidden = native ? !live || !knownAccuracy :
++      !compassReading || compassReading.tilted || compassReading.interfered || jumped || (!knownAccuracy && validHeading);
+     $('qiblaPrecision').textContent = accuracy < 0 ? 'Uncalibrated' : knownAccuracy ?
+       '±' + Math.ceil(accuracy) + '°' : 'Unavailable';
+     $('compassTicks').setAttribute('transform', 'rotate(' + -rotation + ' 160 160)');
+@@ -1984,35 +2019,35 @@
+     const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden && (!native || compassFocused);
+     if (native) {
+       const sample = compassReading;
+-      const usable = feedbackActive && sample.levelKnown && sample.portrait &&
+-        !sample.tilted && !sample.interfered && !sample.jumped;
+-      if (!usable && performance.now() < pulseUntil) {
+-        native.send('cancelCompassPulse');
+-        pulseUntil = -Infinity;
+-      }
+-      const arrived = androidAlignment.check(sample?.time, usable ? difference : null, sample?.steady);
+-      const close = androidNear.check(sample?.time, usable ? difference : null, usable);
+-      if (!cfg.qiblaSound || !usable) {
+-        lastApproachDistance = Infinity;
++      const usable = feedbackActive && sample?.portrait && Number.isFinite(sample?.rawHeading);
++      const checkedDistance = usable ? Math.max(difference, rawDifference) : null;
++      const arrived = androidAlignment.check(sample?.time, checkedDistance, usable && canConfirmAlignment && sample.steady);
++      const close = androidNear.check(sample?.time, checkedDistance !== null && checkedDistance > alignmentLimit
++        ? checkedDistance : null, usable && canConfirmAlignment);
++      if (!usable || !cfg.qiblaSound) {
++        stopAndroidCues();
+         return;
+       }
++      let guideTeeth;
+       if (arrived) {
++        androidGuide.reset();
+         playCompassChime(alignmentNotes);
+         pulseUntil = performance.now() + 250;
+         guideHold = sample.time + 260;
+         native.send('alignmentHaptic', { run:compassRun, time:sample.time });
+       } else if (close && !inRange && !androidAlignment.latched()) {
++        androidGuide.reset();
+         playCompassChime(nearNote);
+         pulseUntil = performance.now() + 72;
+         guideHold = sample.time + 180;
+-        native.send('compassNear', { run:compassRun, time:sample.time, distance:difference });
+-      } else if (sample.time >= guideHold && androidGuide.check(sample.time, difference, androidAlignment.latched())) {
+-        if (difference > nearFeedbackLimit && difference <= 14 && Number.isFinite(lastApproachDistance) &&
+-            difference < lastApproachDistance - .2)
+-          compassAudio.chime(approachClick);
+-        lastApproachDistance = difference;
+-        pulseUntil = performance.now() + 32;
+-        native.send('compassGuide', { run:compassRun, time:sample.time, distance:difference });
++        native.send('compassNear', { run:compassRun, time:sample.time, distance:checkedDistance });
++      } else if ((guideTeeth = androidGuide.check(sample.time, sample.rawHeading, rawDifference,
++        sample.time >= guideHold && !androidAlignment.latched() && rawDifference > alignmentLimit, sample.speed))) {
++        // At brisk speed two short teeth are audible; haptics get one clean tap
++        // so a slow actuator cannot turn it into a continuous buzz.
++        compassAudio.chime(guideTeeth === 2 ? twoTeeth : tooth);
++        pulseUntil = performance.now() + 16;
++        native.send('compassGuide', { run:compassRun, time:sample.time, distance:rawDifference });
+       }
+       return;
+     }
+@@ -2042,12 +2077,12 @@
+             !Number.isFinite(field.f) || field.f <= 0) throw Error('Model value');
+         if (variationKey === key) {
+           magneticVariation = field.declination;
+-          expectedMagneticStrength = field.f / 1000;
++          magneticField = { strength:field.f / 1000, dip:field.inclination };
+         }
+       } catch {
+         if (variationKey === key) {
+           magneticVariation = null;
+-          expectedMagneticStrength = null;
++          magneticField = null;
+           variationFailed = true;
+           variationKey = '';
+         }
+@@ -2110,8 +2145,6 @@
+       // the user restarts, even when it briefly reports poor accuracy.
+       compassSource = source;
+       filtered = headingFilter.read(heading, now);
+-    } else if (native) {
+-      headingFilter.interrupt();
+     } else if (interfered) {
+       headingFilter.reset();
+     } else {
+@@ -2123,36 +2156,57 @@
+     headingTimer = setTimeout(() => {
+       headingExpired = true;
+       if (!compassReading?.jumped && !compassReading?.tilted) compassReading = null;
+-      if (native) headingFilter.interrupt();
+-      else headingFilter.pause();
++      headingFilter.pause();
+       renderQibla();
+     }, 8000);
+     renderQibla();
+   }
+   let nativeCompassRotation;
++
++  function stopAndroidCues() {
++    androidGuide.reset();
++    guideHold = -Infinity;
++    if (performance.now() < pulseUntil) native.send('cancelCompassPulse');
++    pulseUntil = -Infinity;
++    compassAudio.stop();
++  }
++
++  function dropAndroidHeading(reason, portrait) {
++    androidHeading.pause();
++    stopAndroidCues();
++    compassReading = { reason, portrait };
++    renderQibla();
++  }
++
+   function readAndroidCompass(sample) {
+-    if (sample.run !== compassRun || !qiblaCompassOn || document.hidden || $('qiblaPanel').hidden) return;
++    if (sample.run !== compassRun || !qiblaCompassOn || !compassFocused ||
++        document.hidden || $('qiblaPanel').hidden) return;
+     if (sample.status === 'missing') {
+       failCompass('This phone gives no compass heading. Use the bearing below.');
+       return;
+     }
++    if (sample.status === 'weak') {
++      dropAndroidHeading('calibrate');
++      return;
++    }
+     if (sample.status === 'motion') {
+-      if (compassPortrait && sample.time >= portraitReadyAt && !compassReading?.tilted)
+-        headingFilter.recordRotation(sample.rate, sample.time);
++      androidHeading.recordRotation(sample.rate, sample.time);
+       return;
+     }
+     if (sample.status !== 'heading') return;
+-    const { heading, accuracy, portrait, level, time, rotation, fieldMicrotesla } = sample;
+-    if (nativeCompassRotation !== undefined && nativeCompassRotation !== rotation) {
+-      headingFilter.interrupt();
+-      portraitReadyAt = time + 250;
+-    }
++    const { accuracy, portrait, rotation } = sample;
++    if (nativeCompassRotation !== undefined && nativeCompassRotation !== rotation)
++      dropAndroidHeading('tilt', portrait);
+     nativeCompassRotation = rotation;
+-    compassPortrait = portrait;
+-    const levelKnown = Number.isFinite(level);
+-    const tilted = !portrait || time < portraitReadyAt || (levelKnown && level < androidLevelLimit);
+-    const interfered = fieldLooksDistorted(fieldMicrotesla, expectedMagneticStrength);
+-    readCompassHeading(heading, accuracy, portrait, levelKnown, tilted, time, 'android', interfered);
++    const arrival = performance.now();
++    const reading = androidHeading.read(sample, arrival, magneticField);
++    if (reading.ignored) return;
++    compassReading = { ...reading, arrival, accuracy, portrait, levelKnown:true };
++    clearTimeout(headingTimer);
++    headingTimer = setTimeout(() => {
++      if (qiblaCompassOn) dropAndroidHeading('stale', portrait);
++    }, androidHeadingTimeout);
++    renderQibla();
+   }
+ 
+   function endCompassReading() {
+@@ -2169,7 +2223,7 @@
+     androidAlignment?.reset();
+     androidGuide?.reset();
+     androidNear?.reset();
+-    lastApproachDistance = Infinity;
++    androidHeading?.reset();
+     guideHold = -Infinity;
+     if (native) {
+       compassAudio.stop();
+@@ -2196,7 +2250,7 @@
+     endCompassReading();
+     compassFailure = message;
+     $('startCompass').textContent = 'Try compass again';
+-    announceCompassIssue('unavailable');
++    if (!native) announceCompassIssue('unavailable');
+     renderQibla();
+   }
+ 
+@@ -2221,9 +2275,8 @@
+       qiblaCompassOn = true;
+       native.send('startCompass', { run });
+       headingTimer = setTimeout(() => {
+-        if (qiblaCompassOn && !compassReading)
+-          failCompass('The phone sent no compass heading. Use the bearing below.');
+-      }, 4500);
++        if (qiblaCompassOn && !compassReading) dropAndroidHeading('stale');
++      }, 1700);
+       renderQibla();
+       void loadVariation().then(renderQibla);
+       return;
+@@ -2267,11 +2320,7 @@
+     cfg.qiblaSound = $('qiblaChime').checked;
+     store();
+     if (cfg.qiblaSound) compassAudioReady = compassAudio.unlock();
+-    else if (native) {
+-      compassAudio.stop();
+-      pulseUntil = -Infinity;
+-      native.send('cancelCompassPulse');
+-    }
++    else if (native) stopAndroidCues();
+   });
+ 
+   const fastingLabels = { fasted:'Fasted', due:'Missed', 'made-up':'Made up', 'make-up':'Make-up fast' };
+@@ -2842,10 +2891,16 @@
+     native.on('location', trackAndroidPosition);
+     native.on('compass', readAndroidCompass);
+     native.on('compassFocus', message => {
+-      compassFocused = message.focused === true;
+-      if (!compassFocused) {
+-        compassAudio.stop();
+-        pulseUntil = -Infinity;
++      const focused = message.focused === true;
++      if (compassFocused === focused) return;
++      compassFocused = focused;
++      if (qiblaCompassOn) {
++        if (!focused) dropAndroidHeading('stale');
++        else {
++          androidHeading.reset();
++          if (cfg.qiblaSound) compassAudioReady = compassAudio.resume();
++          dropAndroidHeading('checking');
++        }
+       }
+     });
+     native.on('scheduleStatus', status => {
+diff --git a/web/audio.js b/web/audio.js
+index 97ae47c..c8372a7 100644
+--- a/web/audio.js
++++ b/web/audio.js
+@@ -109,13 +109,13 @@
+     function chime(notes) {
+       if (context?.state !== 'running') return false;
+       const start = context.currentTime + 0.025;
+-      for (const [frequency, delay, duration, level] of notes) {
++      for (const [frequency, delay, duration, level, attack = .025] of notes) {
+         const time = start + delay;
+         const osc = context.createOscillator();
+         const gain = context.createGain();
+         osc.frequency.setValueAtTime(frequency, time);
+         gain.gain.setValueAtTime(.0001, time);
+-        gain.gain.exponentialRampToValueAtTime(level, time + .025);
++        gain.gain.exponentialRampToValueAtTime(level, time + attack);
+         gain.gain.exponentialRampToValueAtTime(.0001, time + duration);
+         osc.connect(gain);
+         gain.connect(master);
+diff --git a/web/build-info.js b/web/build-info.js
+index b9242da..1677bf7 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.11","versionCode":30,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.12","versionCode":31,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass.js b/web/compass.js
+index e6240e5..cccf99c 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -200,6 +200,191 @@
+     return { check, reset };
+   }
+ 
+-  root.SalahCompass = { createAlignmentCue, createGuideCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted };
++  const androidHeadingTimeout = 620;
++
++  // Keep a native fix hidden until the phone supplies consistently flat, fresh,
++  // calibrated readings. The motion sensor only corroborates a change: it
++  // never supplies north, Qibla, or a substitute for magnetic calibration.
++  function createAndroidHeadingGate() {
++    const motion = [], observations = [];
++    let reference, since, clockOffset, lastTime, current, settled, independentSince;
++    function reset() {
++      clockOffset = Infinity;
++      lastTime = -Infinity;
++      pause();
++    }
++    function pause() {
++      motion.length = observations.length = 0;
++      reference = since = current = independentSince = null;
++      settled = false;
++    }
++    function reject(reason) {
++      pause();
++      return { heading:null, reason, steady:false };
++    }
++    function recordRotation(rate, time) {
++      if (!Number.isFinite(rate) || Math.abs(rate) > 2000 || !Number.isFinite(time) ||
++          time <= (motion.at(-1)?.time ?? -Infinity)) return;
++      motion.push({ time, rate:-rate });
++      while (motion[0]?.time < time - 540 || motion.length > 76) motion.shift();
++    }
++    function observedTurn(from, to) {
++      if (!(to > from) || motion.length < 2 || motion[0].time > from + 35 || motion.at(-1).time < to - 42)
++        return null;
++      let turn = 0, where = from;
++      for (let i = 0; i < motion.length; i++) {
++        const item = motion[i], next = motion[i + 1];
++        const finish = Math.min(to, next?.time ?? to);
++        if (finish <= where) continue;
++        if (next && next.time - item.time > 95) return null;
++        turn += (finish - where) * (next ? (item.rate + next.rate) / 2 : item.rate) / 1000;
++        where = finish;
++        if (where >= to) break;
++      }
++      return turn;
++    }
++
++    function read(sample, arrival, field) {
++      const { time, receivedAt, heading, level, portrait, accuracy, quality, weakMagnetic,
++        fieldAge, fieldTime, fieldMicrotesla, fieldDip, magneticHeading } = sample;
++      if (!Number.isFinite(time) || !Number.isFinite(receivedAt) || !Number.isFinite(arrival) ||
++          time <= lastTime) return { ignored:true };
++      clockOffset = Math.min(clockOffset, arrival - receivedAt);
++      const age = arrival - (time + clockOffset);
++      const gap = time - lastTime;
++      lastTime = time;
++      if (age < -1 || age > 370 || receivedAt - time > 240) return reject('stale');
++      if (!portrait || !Number.isFinite(level) || level < Math.cos(20 * rad)) return reject('tilt');
++      if (!Number.isFinite(heading) || heading < 0 || heading >= 360 ||
++          (Number.isFinite(quality) && quality < 2) || weakMagnetic === true ||
++          (Number.isFinite(accuracy) && (accuracy <= 0 || accuracy > 13))) return reject('calibrate');
++      if (fieldLooksDistorted(fieldMicrotesla, field?.strength) ||
++          (Number.isFinite(field?.dip) && Number.isFinite(fieldDip) && Math.abs(field.dip - fieldDip) > 19)) return reject('interference');
++      if (Number.isFinite(fieldAge) && fieldAge > 850) return reject('stale');
++      if (current && gap > 230) pause();
++
++      const motionNow = motion.at(-1);
++      const yaw = motionNow && Math.abs(time - motionNow.time) <= 75 ? Math.abs(motionNow.rate) : null;
++      const elapsed = current ? time - current.time : 0;
++      const delta = current ? signedTurn(current.raw, heading) : 0;
++      const turnRate = elapsed > 0 ? Math.abs(delta / elapsed * 1000) : 0;
++      const quiet = (yaw === null || yaw <= 16) && (elapsed === 0 || Math.abs(delta) <= .9 + elapsed * .013);
++      const magneticFresh = Number.isFinite(fieldAge) && fieldAge <= 90;
++      const compensated = magneticFresh && Number.isFinite(fieldTime) && fieldTime <= time
++        ? (Math.abs(time - fieldTime) < 2 ? 0 : observedTurn(fieldTime, time)) : null;
++      const magneticAgreement = magneticFresh && Number.isFinite(magneticHeading) && (quiet || compensated !== null);
++      const disagreement = magneticAgreement ? Math.abs(signedTurn(heading, normalise(magneticHeading + (compensated ?? 0)))) : null;
++      if (disagreement !== null && disagreement > 11) return reject('disagree');
++      if (disagreement !== null && disagreement <= 7 && Number.isFinite(fieldMicrotesla) &&
++          fieldMicrotesla > 16 && fieldMicrotesla < 77) independentSince = time;
++      if (current) {
++        const turn = observedTurn(current.time, time);
++        const instantTurn = yaw !== null && yaw >= 150 && Math.sign(delta) === Math.sign(motionNow.rate) &&
++          Math.abs(delta) <= 3 + yaw * elapsed * .0012;
++        if (Math.abs(delta) > 5 + elapsed * .27 && !instantTurn &&
++            (turn === null || Math.abs(delta - turn) > Math.max(7, Math.abs(turn) * .55))) return reject('jump');
++        // A string of plausible little steps can still be a magnetic correction
++        // rather than real rotation. Check several frames as well.
++        const older = observations.find(row => row.time >= time - 205 && row.time <= time - 125);
++        if (older) {
++          const swept = observedTurn(older.time, time);
++          const moved = signedTurn(older.raw, heading);
++          if (swept !== null && Math.abs(swept) < 150 &&
++              Math.abs(moved - swept) > Math.max(9.5, Math.abs(swept) * .55)) return reject('jump');
++        }
++      }
++
++      const calibrated = Number.isFinite(accuracy) && accuracy > 0 && accuracy <= 13;
++      const corroborated = independentSince !== null && time - independentSince <= 4200;
++      const support = calibrated || corroborated;
++      current = { raw:heading, time };
++      observations.push(current);
++      while (observations[0]?.time < time - 285 || observations.length > 32) observations.shift();
++      // No numeric estimate is not the same as a low report. Allow a slower
++      // acquisition with independent magnetic agreement on those devices.
++      if (!support && settled) return reject('estimate');
++      if (!settled) {
++        const offset = reference === null ? 0 : signedTurn(reference, heading);
++        if (reference === null || !quiet || Math.abs(offset) > 2.4) {
++          reference = heading;
++          since = { time, arrival, samples:1, min:0, max:0 };
++        } else {
++          since.samples++;
++          since.min = Math.min(since.min, offset);
++          since.max = Math.max(since.max, offset);
++          if (since.max - since.min > 3.3) {
++            reference = heading;
++            since = { time, arrival, samples:1, min:0, max:0 };
++          }
++        }
++        const required = calibrated ? 960 : 1500;
++        if (time - since.time < required || arrival - since.arrival < required * .72 || since.samples < 7)
++          return { heading:null, reason:'checking', steady:false };
++        if (!support) return { heading:null, reason:'estimate', steady:false };
++        settled = true;
++      }
++
++      const offsets = observations.map(row => signedTurn(heading, row.raw));
++      const spread = Math.max(...offsets) - Math.min(...offsets);
++      const nearSteady = quiet && offsets.length >= 5 && time - observations[0].time >= 190 && spread <= 2.6;
++      const sorted = offsets.sort((a, b) => a - b);
++      const smoothed = nearSteady ? normalise(heading + sorted[Math.floor(sorted.length / 2)]) : heading;
++      return { heading:smoothed, rawHeading:heading, steady:nearSteady,
++        speed:yaw ?? turnRate, reason:'', corroborated, time };
++    }
++
++    reset();
++    return { read, recordRotation, reset, pause };
++  }
++
++  // Angular, not timed: stockpiling skipped teeth would buzz after the hand
++  // stops. A fast sweep coalesces at most two audible teeth per sensor frame
++  // but only one short haptic at a time.
++  function createTurnDetents() {
++    let previous, previousTime, direction, travel, lastTick;
++    function reset() {
++      previous = null;
++      previousTime = lastTick = -Infinity;
++      direction = travel = 0;
++    }
++    function check(time, heading, distance, enabled, speed) {
++      if (!enabled || !Number.isFinite(heading) || !Number.isFinite(distance) ||
++          !Number.isFinite(time)) {
++        reset();
++        return 0;
++      }
++      if (time <= previousTime) return 0;
++      if (previous === null || time - previousTime > 220) {
++        reset();
++        previous = heading;
++        previousTime = time;
++        return 0;
++      }
++      const delta = signedTurn(previous, heading);
++      const elapsed = time - previousTime;
++      previous = heading;
++      previousTime = time;
++      const step = distance <= 18 ? 2.4 : 4.6;
++      if (Math.abs(delta) < .048) return 0;
++      if (!direction) direction = Math.sign(delta);
++      travel += delta * direction;
++      // Reversal has a small dead band; side-to-side jitter can't wind a tooth.
++      if (travel < -1.45) {
++        direction = -direction;
++        travel = -travel - 1.45;
++      }
++      if (travel < step) return 0;
++      const crossed = Math.floor(travel / step);
++      travel %= step;
++      if (elapsed > 110 || time - lastTick < 61) return 0;
++      lastTick = time;
++      return (crossed >= 2 || (Number.isFinite(speed) && speed >= 105)) ? 2 : 1;
++    }
++    reset();
++    return { check, reset };
++  }
++
++  root.SalahCompass = { createAlignmentCue, createGuideCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted,
++    createAndroidHeadingGate, createTurnDetents, androidHeadingTimeout };
+   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahCompass;
+ })(typeof window !== 'undefined' ? window : globalThis);
+diff --git a/web/index.html b/web/index.html
+index 3e81574..58a4aea 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -119,6 +119,30 @@
+         <span id="qiblaTurnLabel">From true north</span>
+       </div>
+     </div>
++    <aside class="qibla-calibration" id="qiblaCalibration" data-state="checking" aria-labelledby="qiblaCalibrationTitle" hidden>
++      <h3 id="qiblaCalibrationTitle">Help the compass settle</h3>
++      <svg class="qibla-calibration-art" viewBox="0 0 256 118" aria-hidden="true" focusable="false">
++        <defs>
++          <g id="qiblaCalibrationPhone" class="qibla-calibration-phone">
++            <rect x="-10" y="-16" width="20" height="32" rx="4"/>
++            <path d="M-3-11H3M-3 11H3"/>
++            <path d="M0-6 4 2 0 0-4 2Z"/>
++          </g>
++        </defs>
++        <path class="qibla-calibration-trail" d="M128 58C154 25 172 17 193 22C226 30 228 80 196 92C165 104 147 81 128 58C109 35 91 12 60 24C28 36 30 86 63 94C84 99 102 91 128 58Z"/>
++        <path class="qibla-calibration-arrows" d="M207 25 211 32 203 33M43 83 48 90 51 82"/>
++        <g class="qibla-calibration-still" transform="translate(128 58)">
++          <use href="#qiblaCalibrationPhone"/>
++        </g>
++        <g class="qibla-calibration-motion">
++          <use href="#qiblaCalibrationPhone"/>
++        </g>
++      </svg>
++      <ol class="qibla-calibration-steps" role="list">
++        <li><strong>Make a figure eight</strong><span>Move the phone slowly through a sideways figure eight a few times.</span></li>
++        <li><strong>Then hold it flat</strong><span>Face the screen upwards and hold still until the heading returns.</span></li>
++      </ol>
++    </aside>
+     <p class="qibla-help" id="qiblaAccuracy" role="status" hidden></p>
+     <p class="compass-precision" id="qiblaPrecisionRow" hidden>Compass accuracy <strong id="qiblaPrecision">—</strong></p>
+     <button class="primary-button" id="startCompass" type="button">Start compass</button>
+diff --git a/web/locales.js b/web/locales.js
+index 838250b..58e5585 100644
+--- a/web/locales.js
++++ b/web/locales.js
+@@ -362,6 +362,21 @@ Compass|البوصلة
+ Compass paused|البوصلة متوقفة مؤقتاً
+ Compass reading is weak|إشارة البوصلة ضعيفة
+ Compass reading jumped|تغيّرت قراءة البوصلة فجأة
++Checking compass|جارٍ التحقّق من البوصلة
++Calibrate your compass|عاير البوصلة
++Compass readings disagree|قراءات البوصلة غير متطابقة
++Waiting for a fresh reading|في انتظار قراءة جديدة
++Guidance resumes once the reading is stable.|يُستأنف التوجيه عند استقرار القراءة.
++The phone has not reported a reliable direction yet.|لم يُعطِ الهاتف اتجاهاً موثوقاً بعد.
++Move away from metal and magnetic cases.|ابتعد عن المعادن وانزع غطاء الهاتف المغناطيسي.
++Phone accuracy unknown|دقة بوصلة الهاتف غير معروفة
++Treat this as an estimate.|اعتبر هذه القراءة تقديرية.
++Angle from Qibla|زاوية الانحراف عن القبلة
++Help the compass settle|كيف تحسّن قراءة البوصلة
++Make a figure eight|حرّك الهاتف على شكل ∞
++Move the phone slowly through a sideways figure eight a few times.|ارسم بالهاتف في الهواء شكل ∞ ببطء عدة مرات.
++Then hold it flat|ثم أمسك الهاتف أفقياً
++Face the screen upwards and hold still until the heading returns.|وجّه الشاشة إلى الأعلى وثبّت الهاتف حتى يظهر الاتجاه مجدداً.
+ Compass settling|جارٍ تثبيت قراءة البوصلة
+ Nearly aligned|قريب من اتجاه القبلة
+ Compass unavailable|البوصلة غير متاحة
+diff --git a/web/styles.css b/web/styles.css
+index 525ed0e..cc12b12 100644
+--- a/web/styles.css
++++ b/web/styles.css
+@@ -325,6 +325,61 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
+ .compass-outer.aligned .qibla-angle { border-color: var(--guide-signal); }
+ .compass-outer.aligned .qibla-angle strong { color: var(--guide-signal); }
+ #startCompass { display: block; width: 100%; min-height: 44px; }
++/* Android reveals this walkthrough only when it cannot trust a live heading. */
++.compass-holder:has(.qibla-calibration:not([hidden])) .compass-outer.waiting-for-heading { display: none; }
++.qibla-calibration {
++  margin: 12px 0 10px; padding: 13px;
++  border: 1px solid var(--qibla-line); border-radius: 15px;
++  background: radial-gradient(ellipse at 50% 20%, var(--wash), transparent 66%), var(--qibla-edge);
++  text-align: start;
++}
++.qibla-calibration h3 { margin: 0; color: var(--ink); font-size: 17px; line-height: 1.3; }
++.qibla-calibration-art { display: block; width: min(100%, 232px); height: auto; margin-inline: auto; }
++.qibla-calibration-trail, .qibla-calibration-arrows { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
++.qibla-calibration-trail { stroke-dasharray: 3 6; opacity: .65; }
++.qibla-calibration-phone rect { fill: var(--raised); stroke: var(--accent); stroke-width: 1.7; }
++.qibla-calibration-phone path { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
++.qibla-calibration-motion { display: none; }
++.qibla-calibration-steps {
++  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 0; margin: 0;
++  list-style: none; counter-reset: compass-step;
++}
++.qibla-calibration-steps li {
++  counter-increment: compass-step; display: grid; grid-template-columns: auto minmax(0, 1fr);
++  align-items: start; align-content: start; gap: 2px 8px; padding: 8px;
++  border: 1px solid var(--qibla-line); border-radius: 9px; background: var(--raised);
++}
++.qibla-calibration-steps li::before {
++  content: counter(compass-step); display: grid; place-items: center; min-width: 23px; height: 23px;
++  border: 1px solid var(--qibla-line); border-radius: 50%; color: var(--muted); font-size: 12px; font-weight: 760;
++}
++[dir="rtl"] .qibla-calibration-steps li::before { content: counter(compass-step, arabic-indic); }
++.qibla-calibration-steps strong { color: var(--ink); font-size: 13px; line-height: 1.3; align-self: center; }
++.qibla-calibration-steps span { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.4; }
++.qibla-calibration[data-state="calibrating"] li:first-child,
++.qibla-calibration[data-state="checking"] li:last-child {
++  border-color: color-mix(in srgb, var(--qibla-line) 45%, var(--accent));
++}
++.qibla-calibration[data-state="calibrating"] li:first-child::before,
++.qibla-calibration[data-state="checking"] li:last-child::before {
++  border-color: var(--accent); color: var(--accent); background: var(--qibla-edge);
++}
++@media (max-width: 430px) {
++  .qibla-calibration-steps { grid-template-columns: minmax(0, 1fr); }
++}
++@media (prefers-reduced-motion: no-preference) {
++  @supports (offset-path: path("M0 0 L1 1")) {
++    .qibla-calibration[data-state="calibrating"] .qibla-calibration-motion {
++      display: inline;
++      offset-path: path("M128 58C154 25 172 17 193 22C226 30 228 80 196 92C165 104 147 81 128 58C109 35 91 12 60 24C28 36 30 86 63 94C84 99 102 91 128 58Z");
++      offset-anchor: 0 0;
++      offset-rotate: 0deg;
++      animation: qibla-calibration-eight 4.8s linear 1 both;
++    }
++    .qibla-calibration[data-state="calibrating"] .qibla-calibration-still { display: none; }
++  }
++}
++@keyframes qibla-calibration-eight { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+ .compass-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
+ .compass-stats > div {
+   min-width: 0; padding: 9px 6px; text-align: center; background: var(--qibla-edge);
+diff --git a/web/tests/test-android-access-qibla.py b/web/tests/test-android-access-qibla.py
+index be350b3..e6b9c60 100644
+--- a/web/tests/test-android-access-qibla.py
++++ b/web/tests/test-android-access-qibla.py
+@@ -269,63 +269,63 @@ try:
+         page.locator('#startCompass').click()
+         run = latest('startCompass')['run']
+ 
+-        def sample(time, accuracy, offset=.1, strength=49.95, level=1):
+-            magnetic = (114.26787184912519 + 1.79 + offset) % 360
+-            page.evaluate("value => android('compass', value)", {
+-                'run':run, 'status':'heading', 'time':time, 'heading':magnetic,
+-                'accuracy':accuracy, 'portrait':True, 'rotation':0, 'level':level, 'fieldMicrotesla':strength
+-            })
++        def sample(ms, offset=.1, end=None, **values):
++            page.evaluate("""async input => {
++                const {run, ms, offset, end, values} = input;
++                const began = performance.now();
++                const magnetic = 114.26787184912519 + 1.79;
++                for (let elapsed = 0; elapsed <= ms;) {
++                    const time = performance.now() + 60000;
++                    const rate = ms ? (end - offset) * 1000 / ms : 0;
++                    android('compass', {run,status:'motion',time:time - 1,rate:-rate});
++                    android('compass', {run,status:'heading',time,receivedAt:time,
++                        heading:(magnetic + offset + (ms ? elapsed / ms * (end - offset) : 0) + 360) % 360,
++                        accuracy:3,quality:3,portrait:true,rotation:0,level:1,
++                        fieldMicrotesla:49.95,fieldAge:0,...values});
++                    if (elapsed >= ms) return;
++                    await new Promise(resolve => setTimeout(resolve, 36));
++                    elapsed = Math.min(ms, performance.now() - began);
++                }
++            }""", {'run':run, 'ms':ms, 'offset':offset, 'end':offset if end is None else end, 'values':values})
+ 
+         dial = page.locator('#qiblaDial')
+-        sample(100, None)
+-        expect(dial).to_have_attribute('data-state', 'aligned')
+-        expect(page.locator('#qiblaCue')).to_have_text('Approximate alignment · 0.1° off')
++        angle = page.locator('#qiblaTurnAngle')
++        sample(310, accuracy=None, quality=1)
++        expect(dial).to_have_attribute('data-state', 'weak')
++        expect(angle).to_have_text('—')
++        expect(page.locator('#qiblaCalibration')).to_be_visible()
+         assert latest('alignmentHaptic') is None
+-        for time in (175, 250, 325):
+-            sample(time, None)
+-        assert latest('alignmentHaptic')
+-        sample(900, 12, offset=2)
+-        expect(dial).to_have_attribute('data-state', 'aligned')
+-        expect(page.locator('#qiblaTurnAngle')).to_have_text('2°')
+-        expect(page.locator('#qiblaPrecision')).to_have_text('±12°')
+-        sample(1400, 12, offset=-2)
++        sample(1690, offset=.1)
+         expect(dial).to_have_attribute('data-state', 'aligned')
+-        sample(1900, 12, offset=2.01)
+-        expect(dial).to_have_attribute('data-state', 'near')
+-        expect(page.locator('#qiblaTurnAngle')).to_have_text('2.1°')
+-        sample(1975, 3, offset=90)
+-        expect(page.locator('#qiblaCue')).to_have_text('Compass settling')
+-        expect(dial).to_have_attribute('data-state', 'waiting')
+-        sample(2050, 3, strength=92)
++        expect(angle).to_contain_text('°')
++        expect(page.locator('#qiblaPrecision')).to_have_text('±3°')
++        assert latest('alignmentHaptic')
++        sample(60, offset=90)
++        assert not dial.evaluate("(el) => el.classList.contains('live')")
++        expect(angle).to_have_text('—')
++        sample(120, fieldMicrotesla=92)
+         expect(page.locator('#qiblaCue')).to_have_text('Possible magnetic interference')
+-        expect(dial).to_have_attribute('data-state', 'weak')
+         expect(page.locator('#qiblaBearing')).to_have_text('114.3°')
+-        sample(2125, 3, level=.92)
++        sample(60, level=.92)
+         expect(page.locator('#qiblaCue')).to_have_text('Hold your phone flat')
+-        sample(2200, 3, offset=0)
+-        expect(page.locator('#qiblaTurnAngle')).to_have_text('—')
++        sample(1690, offset=12)
++        expect(angle).to_have_text('12°')
+         expect(page.locator('#startCompass')).to_have_text('Stop compass')
+-        for time in range(2275, 3251, 75):
+-            sample(time, 3, offset=0)
+-        expect(dial).to_have_attribute('data-state', 'aligned')
+-        expect(page.locator('#qiblaTurnAngle')).to_have_text('0°')
+         guide_count = lambda: page.evaluate("nativeMessages.filter(m => m.type === 'compassGuide').length")
+         before = guide_count()
+-        for time in range(3325, 4676, 75):
+-            sample(time, 3, offset=12)
+-        assert guide_count() >= before + 2
+-        for time in range(4750, 6251, 75):
+-            sample(time, 3, offset=12 + min(time - 4750, 1050) / 15)
++        sample(350, offset=12)
++        assert guide_count() == before
++        sample(700, offset=12, end=82)
++        assert guide_count() > before + 4
+         assert page.evaluate("nativeMessages.some(m => m.type === 'compassGuide' && m.distance > 45)")
+         page.evaluate("android('compassFocus', {focused:false})")
+         before = guide_count()
+-        for time in range(6325, 7576, 75):
+-            sample(time, 3, offset=82)
++        sample(350, offset=82, end=105)
+         assert guide_count() == before
+-        assert latest('compassTick') is None
++        expect(angle).to_have_text('—')
+         assert not errors, errors
+         browser.close()
+ finally:
+     server.shutdown()
+ 
+-print('PASS Android message simulation for access recovery, adhan controls, green thresholds and magnetic interference.')
++print('PASS Android message simulation for access recovery, adhan controls, guarded alignment, angular feedback and magnetic interference.')
