@@ -1,0 +1,818 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 7394fd4..bc927af 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -27,6 +27,16 @@
+             android:launchMode="singleTask"
+             android:configChanges="orientation|screenSize|keyboardHidden|fontScale"
+             android:windowSoftInputMode="adjustResize" />
++        <activity-alias android:name="${applicationId}.OpenQibla"
++            android:exported="true"
++            android:targetActivity=".MainActivity">
++            <intent-filter>
++                <action android:name="android.intent.action.VIEW" />
++                <category android:name="android.intent.category.DEFAULT" />
++                <category android:name="android.intent.category.BROWSABLE" />
++                <data android:scheme="salah-ukie" android:host="qibla" />
++            </intent-filter>
++        </activity-alias>
+         <activity android:name=".WakeAlarmActivity"
+             android:exported="false"
+             android:excludeFromRecents="true"
+diff --git a/app/src/main/java/app/salah/prayer/CompassPulse.java b/app/src/main/java/app/salah/prayer/CompassPulse.java
+index 09d9323..d63deff 100644
+--- a/app/src/main/java/app/salah/prayer/CompassPulse.java
++++ b/app/src/main/java/app/salah/prayer/CompassPulse.java
+@@ -13,11 +13,12 @@ import android.view.View;
+ 
+ /** Brief compass guidance and a distinctly different one-shot alignment signature. */
+ final class CompassPulse {
+-    private static final long[] ALIGNMENT_PATTERN = {0, 45, 95, 110};
+-    private static final int GUIDE_LENGTH = 16;
++    private static final long[] ALIGNMENT_PATTERN = {0, 68, 105, 115};
++    private static final int[] ALIGNMENT_STRENGTH = {0, 217, 0, 236};
++    private static final int GUIDE_LENGTH = 23;
+     private static final int NEAR_LENGTH = 72;
+     private static final int GUIDE = 0, NEAR = 1, ALIGNMENT = 2;
+-    private static final int ALIGNMENT_LENGTH = 250;
++    private static final int ALIGNMENT_LENGTH = 288;
+     private Vibrator active;
+     private long end;
+     private long lastGuide = -56;
+@@ -67,11 +68,15 @@ final class CompassPulse {
+             }
+             if (motor == null || !motor.hasVibrator()) return false;
+             int length = cue == ALIGNMENT ? ALIGNMENT_LENGTH : cue == NEAR ? NEAR_LENGTH : GUIDE_LENGTH;
+-            int intensity = cue == NEAR ? 195 : 156;
+-            VibrationEffect effect = cue == ALIGNMENT
+-                    ? VibrationEffect.createWaveform(ALIGNMENT_PATTERN, -1)
+-                    : VibrationEffect.createOneShot(length,
+-                            motor.hasAmplitudeControl() ? intensity : VibrationEffect.DEFAULT_AMPLITUDE);
++            int intensity = cue == NEAR ? 195 : 184;
++            boolean adjustable = motor.hasAmplitudeControl();
++            VibrationEffect effect;
++            if (cue == ALIGNMENT) {
++                effect = adjustable ? VibrationEffect.createWaveform(ALIGNMENT_PATTERN, ALIGNMENT_STRENGTH, -1)
++                        : VibrationEffect.createWaveform(ALIGNMENT_PATTERN, -1);
++            } else {
++                effect = VibrationEffect.createOneShot(length, adjustable ? intensity : VibrationEffect.DEFAULT_AMPLITUDE);
++            }
+             if (Build.VERSION.SDK_INT >= 33) {
+                 motor.vibrate(effect, new VibrationAttributes.Builder()
+                         .setUsage(VibrationAttributes.USAGE_TOUCH).build());
+diff --git a/app/src/main/java/app/salah/prayer/DeviceInputs.java b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+index 61e0238..d1ef779 100644
+--- a/app/src/main/java/app/salah/prayer/DeviceInputs.java
++++ b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+@@ -33,6 +33,8 @@ final class DeviceInputs implements SensorEventListener {
+     private static final int UNKNOWN_ACCURACY = Integer.MIN_VALUE;
+     private static final long MAX_EVENT_AGE = 240_000_000L;
+     private static final long FIELD_FRESH = 550_000_000L;
++    private static final long FIELD_PAIR_WHILE_STILL = 220_000_000L;
++    private static final long FIELD_PAIR_WHILE_TURNING = 90_000_000L;
+     private static final double FLAT_ENOUGH = Math.cos(Math.toRadians(26));
+     private static final double FLAT_FOR_ALIGNMENT = Math.cos(Math.toRadians(20));
+     private int compassRun;
+@@ -41,7 +43,9 @@ final class DeviceInputs implements SensorEventListener {
+     private int magneticSampleStatus = UNKNOWN_ACCURACY;
+     private long compassStarted, lastHeading, lastMotion, lastMagneticSample;
+     private long lastUsableHeading, usableSince, lastPlausibleHeading, plausibleSince;
+-    private long lastMagneticAgreement, magneticAgreementSince;
++    private long lastMagneticAgreement, magneticAgreementSince, lastMagneticWitness, previousHeadingAt;
++    private int magneticWitnessCount;
++    private double gyroDegrees, previousHeading;
+     private double magneticStrength;
+     private boolean compassOn, weakMagnetic, invalidCompassBurst;
+     private final float[] rotation = new float[9];
+@@ -171,7 +175,8 @@ final class DeviceInputs implements SensorEventListener {
+         compassOn = weakMagnetic = invalidCompassBurst = false;
+         headingSensor = magneticSensor = null;
+         headingStatus = magneticStatus = magneticSampleStatus = UNKNOWN_ACCURACY;
+-        lastMagneticAgreement = magneticAgreementSince = 0;
++        interruptMagneticAgreement();
++        previousHeadingAt = 0;
+         compassStarted = lastHeading = lastMotion = lastMagneticSample = lastUsableHeading = usableSince =
+                 lastPlausibleHeading = plausibleSince = 0;
+     }
+@@ -181,7 +186,9 @@ final class DeviceInputs implements SensorEventListener {
+     }
+ 
+     boolean canConfirmMagneticCompass(int run, double sampleMillis) {
+-        return lastMagneticAgreement - magneticAgreementSince >= 260_000_000L
++        long now = SystemClock.elapsedRealtimeNanos();
++        return magneticWitnessCount >= 3 && now - lastMagneticWitness <= FIELD_PAIR_WHILE_STILL
++                && lastMagneticAgreement - magneticAgreementSince >= 260_000_000L
+                 && freshCompass(run, sampleMillis, lastMagneticAgreement, magneticAgreementSince);
+     }
+ 
+@@ -204,13 +211,15 @@ final class DeviceInputs implements SensorEventListener {
+     }
+ 
+     private void interruptMagneticAgreement() {
+-        lastMagneticAgreement = magneticAgreementSince = 0;
++        lastMagneticAgreement = magneticAgreementSince = lastMagneticWitness = 0;
++        magneticWitnessCount = 0;
+     }
+ 
+-    private void reportDoubt() {
++    private void reportDoubt(boolean magneticInput, boolean noContact) {
+         interruptUsable();
+-        interruptMagneticAgreement();
+-        send.accept(Wire.json("type", "compass", "run", compassRun, "status", "quality"));
++        if (magneticInput || noContact) interruptMagneticAgreement();
++        send.accept(Wire.json("type", "compass", "run", compassRun, "status", "quality",
++                "input", magneticInput ? "magnetic" : "rotation", "noContact", noContact));
+     }
+ 
+     private void reportInvalid() {
+@@ -250,12 +259,12 @@ final class DeviceInputs implements SensorEventListener {
+             int status = statusFor(event.accuracy, magneticStatus);
+             magneticSampleStatus = status;
+             boolean weak = knownWeak(status);
+-            if (weak && !weakMagnetic) reportDoubt();
++            if (weak && !weakMagnetic) reportDoubt(true, status == SensorManager.SENSOR_STATUS_NO_CONTACT);
+             weakMagnetic = weak;
+             if (!finiteThree(event.values)) {
+                 lastMagneticSample = 0;
+                 interruptMagneticAgreement();
+-                if (!weakMagnetic) reportDoubt();
++                if (!weakMagnetic) reportDoubt(true, false);
+                 weakMagnetic = true;
+                 return;
+             }
+@@ -267,8 +276,9 @@ final class DeviceInputs implements SensorEventListener {
+         if (type == Sensor.TYPE_GYROSCOPE) {
+             if (event.timestamp - lastMotion < 14_000_000L || !finiteThree(event.values)) return;
+             lastMotion = event.timestamp;
++            gyroDegrees = Math.toDegrees(event.values[2]);
+             send.accept(Wire.json("type", "compass", "run", compassRun, "status", "motion",
+-                    "time", time, "rate", Math.toDegrees(event.values[2])));
++                    "time", time, "rate", gyroDegrees));
+             return;
+         }
+         // Inspect bad accuracy/tilt immediately, even on a frame otherwise skipped
+@@ -323,6 +333,12 @@ final class DeviceInputs implements SensorEventListener {
+             return;
+         }
+         invalidCompassBurst = false;
++        boolean gyroRecent = lastMotion > 0 && Math.abs(event.timestamp - lastMotion) <= 110_000_000L;
++        boolean heldStill = gyroRecent ? Math.abs(gyroDegrees) <= 8 :
++                previousHeadingAt > 0 && event.timestamp - previousHeadingAt <= 180_000_000L
++                && Math.abs((heading - previousHeading + 540) % 360 - 180) <= 1.25;
++        previousHeading = heading;
++        previousHeadingAt = event.timestamp;
+         if (plausible) {
+             if (plausibleSince == 0 || event.timestamp - lastPlausibleHeading > 240_000_000L)
+                 plausibleSince = event.timestamp;
+@@ -342,7 +358,10 @@ final class DeviceInputs implements SensorEventListener {
+             for (int i = 0; i < 3; i++) gravity[i] = rotation[6 + i] * SensorManager.STANDARD_GRAVITY;
+             double vertical = -(magnetic[0] * rotation[6] + magnetic[1] * rotation[7] + magnetic[2] * rotation[8]);
+             fieldDip = Math.toDegrees(Math.asin(Math.max(-1, Math.min(1, vertical / magneticStrength))));
+-            if (Math.abs(magneticAge) <= 90_000_000L &&
++            // The magnetometer can be delivered on a different cadence. An
++            // older field can corroborate a flat, quiet heading, not a turn.
++            long pairLimit = heldStill ? FIELD_PAIR_WHILE_STILL : FIELD_PAIR_WHILE_TURNING;
++            if (Math.abs(magneticAge) <= pairLimit &&
+                     SensorManager.getRotationMatrix(magneticRotation, null, gravity, magnetic)) {
+                 magneticHeading = azimuth(magneticRotation, x, y);
+                 if (!Double.isFinite(magneticHeading)) magneticHeading = null;
+@@ -361,8 +380,15 @@ final class DeviceInputs implements SensorEventListener {
+                 && magneticStrength >= 20 && magneticStrength <= 75 && fieldDip != null && Math.abs(fieldDip) < 84
+                 && Math.abs((magneticHeading - heading + 540) % 360 - 180) <= 7;
+         if (agrees) {
+-            if (magneticAgreementSince == 0 || event.timestamp - lastMagneticAgreement > 210_000_000L)
++            if (magneticAgreementSince == 0 || event.timestamp - lastMagneticAgreement > FIELD_PAIR_WHILE_STILL
++                    || lastMagneticSample - lastMagneticWitness > FIELD_PAIR_WHILE_STILL) {
++                interruptMagneticAgreement();
+                 magneticAgreementSince = event.timestamp;
++            }
++            if (lastMagneticSample > lastMagneticWitness) {
++                lastMagneticWitness = lastMagneticSample;
++                magneticWitnessCount++;
++            }
+             lastMagneticAgreement = event.timestamp;
+         } else {
+             interruptMagneticAgreement();
+@@ -398,6 +424,7 @@ final class DeviceInputs implements SensorEventListener {
+         } else {
+             return;
+         }
+-        if (knownWeak(accuracy) && accuracy != previous) reportDoubt();
++        if (knownWeak(accuracy) && accuracy != previous)
++            reportDoubt(sensor == magneticSensor, accuracy == SensorManager.SENSOR_STATUS_NO_CONTACT);
+     }
+ }
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index 6d556a3..fc11f1a 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -112,7 +112,9 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+ 
+     private void selectWidgetScreen(Intent intent) {
+         String action = intent.getAction();
+-        if (SalahHomeWidgets.OPEN_REMEMBRANCE.equals(action)) {
++        if (Intent.ACTION_VIEW.equals(action)) {
++            if ("salah-ukie://qibla".equals(intent.getDataString())) pendingWidgetScreen = "qibla";
++        } else if (SalahHomeWidgets.OPEN_REMEMBRANCE.equals(action)) {
+             String period = intent.getStringExtra("remembrancePeriod");
+             String entry = intent.getStringExtra("remembranceEntry");
+             pendingWidgetScreen = "remembrance";
+@@ -350,8 +352,12 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                     inputs.stopLocation();
+                     break;
+                 case "startCompass":
+-                    compassPulse.reset();
+-                    if (visible && hasWindowFocus()) inputs.startCompass((int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE));
++                    if (resumed && ready && visible && hasWindowFocus()) {
++                        compassPulse.reset();
++                        inputs.startCompass((int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE));
++                    } else {
++                        send(Wire.json("type", "compassFocus", "focused", false));
++                    }
+                     break;
+                 case "stopCompass":
+                     inputs.stopCompass();
+@@ -789,7 +795,10 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
+-        if (!hasFocus) compassPulse.stop();
++        if (!hasFocus) {
++            if (inputs != null) inputs.stopCompass();
++            compassPulse.stop();
++        }
+         if (ready) send(Wire.json("type", "compassFocus", "focused", resumed && hasFocus));
+         if (hasFocus && visible) {
+             publishAccess();
+@@ -802,6 +811,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     @Override
+     protected void onPause() {
+         resumed = false;
++        if (inputs != null) inputs.stopCompass();
+         compassPulse.stop();
+         if (ready) send(Wire.json("type", "compassFocus", "focused", false));
+         super.onPause();
+diff --git a/web/app.js b/web/app.js
+index e87be93..2e354ff 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -772,7 +772,10 @@
+     if (!browsing) selectedKey = todayKey();
+     if (fastingFollowingToday) fastingKey = todayKey();
+     render();
+-    if (place && !$('qiblaPanel').hidden) void loadVariation().then(renderQibla);
++    if (place && !$('qiblaPanel').hidden) {
++      maybeStartAndroidCompass();
++      void loadVariation().then(renderQibla);
++    }
+   }
+   function trackPosition(position) {
+     if (document.hidden) return;
+@@ -1041,7 +1044,11 @@
+     if (native || repeatTimer !== null) stopSound();
+   }
+   window.addEventListener('pagehide', pauseLocationAndCompass);
+-  window.addEventListener('pageshow', event => { if (event.persisted) startTracking(); });
++  window.addEventListener('pageshow', event => {
++    if (!event.persisted) return;
++    startTracking();
++    maybeStartAndroidCompass();
++  });
+   document.addEventListener('visibilitychange', () => {
+     if (document.hidden) pauseLocationAndCompass();
+     else {
+@@ -1049,6 +1056,7 @@
+       if (fastingFollowingToday) fastingKey = todayKey();
+       render();
+       startTracking();
++      maybeStartAndroidCompass();
+       cacheAdhansAutomatically();
+       renderNotificationControl();
+     }
+@@ -1784,7 +1792,8 @@
+   const androidGuide = native ? SalahCompass.createTurnDetents() : null;
+   const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 85) : null;
+   let guideHold = -Infinity;
+-  let pulseUntil = -Infinity, compassFocused = true;
++  let pulseUntil = -Infinity, compassFocused = !native;
++  let androidQiblaVisit = false, stoppedForQiblaVisit = false;
+   let compassReading = null, magneticVariation = null, magneticField = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
+@@ -1973,8 +1982,11 @@
+       cue = aligned || nearby ? (aligned ? 'Heading aligned' : 'Near the Qibla') + ' · ' + angle + '° off' :
+         'Turn ' + turn + ' ' + angle + '°';
+       mark = aligned ? '✓' : nearby ? '•' : direction < 0 ? '↶' : '↷';
+-      help = !canConfirmAlignment || compassReading.checkedBy === 'magnetic' ? 'Compass estimate' :
+-        nearby && !compassReading.steady ? 'Keep your phone flat and still.' : 'Keep your phone flat.';
++      help = !canConfirmAlignment && inRange
++        ? (compassReading.alignmentHint === 'disagreement' ? 'Close, but the compass readings disagree.' :
++          'Close, but the compass isn’t sure yet.')
++        : !canConfirmAlignment || compassReading.checkedBy === 'magnetic' ? 'Compass estimate' :
++          nearby && !compassReading.steady ? 'Keep your phone flat and still.' : 'Keep your phone flat.';
+     } else if (compassStarting || (qiblaCompassOn && !compassReading)) {
+       state = 'waiting'; cue = compassStarting ? 'Waiting for permission' : 'Finding your heading'; mark = '…';
+       help = headingExpired ? 'Move your phone a little and hold it still.' : 'Keep your phone flat.';
+@@ -2057,8 +2069,9 @@
+       if (arrived) {
+         androidGuide.reset();
+         playCompassChime(alignmentNotes);
+-        pulseUntil = performance.now() + 250;
+-        guideHold = sample.time + 260;
++        // Keep the cancellation/overlap windows in sync with CompassPulse.
++        pulseUntil = performance.now() + 288;
++        guideHold = sample.time + 305;
+         native.send('alignmentHaptic', { run:compassRun, time:sample.time, checkedBy:sample.checkedBy });
+       } else if (close && !inRange && !androidAlignment.latched()) {
+         androidGuide.reset();
+@@ -2071,7 +2084,7 @@
+         // At brisk speed two short teeth are audible; haptics get one clean tap
+         // so a slow actuator cannot turn it into a continuous buzz.
+         compassAudio.chime(guideTeeth === 2 ? twoTeeth : tooth);
+-        pulseUntil = performance.now() + 16;
++        pulseUntil = performance.now() + 23;
+         native.send('compassGuide', { run:compassRun, time:sample.time, distance:rawDifference });
+       }
+       return;
+@@ -2211,8 +2224,9 @@
+       return;
+     }
+     if (sample.status === 'quality') {
+-      androidHeading.unconfirm();
+-      if (compassReading?.confirmed) {
++      const rotationOnly = sample.input === 'rotation' && sample.noContact !== true;
++      androidHeading.unconfirm(sample.input, sample.noContact === true);
++      if (compassReading?.confirmed && !(rotationOnly && compassReading.checkedBy === 'magnetic')) {
+         stopAndroidCues();
+         compassReading = { ...compassReading, confirmed:false };
+         renderQibla();
+@@ -2302,8 +2316,48 @@
+     return heading.status === 'fulfilled' && (heading.value === undefined || heading.value === 'granted');
+   }
+ 
+-  $('startCompass').addEventListener('click', async () => {
+-    const restart = !native && qiblaCompassOn && compassReading?.jumped;
++  function maybeStartAndroidCompass() {
++    if (!native || !nativeReady || !nativeVisible || !compassFocused || document.hidden ||
++        !androidQiblaVisit || stoppedForQiblaVisit || !cfg.permissionSetupDone ||
++        !currentPlace || compassFailure || qiblaCompassOn || compassStarting) return;
++    const run = ++compassRun;
++    qiblaCompassOn = true;
++    compassIssuesPlayed = new Set();
++    if (cfg.qiblaSound) compassAudioReady = compassAudio.resume();
++    native.send('startCompass', { run });
++    headingTimer = setTimeout(() => {
++      if (run === compassRun && qiblaCompassOn && !compassReading) dropAndroidHeading('stale');
++    }, 1700);
++    renderQibla();
++    void loadVariation().then(renderQibla);
++  }
++
++  function unlockAndroidCompassAudio() {
++    if (native && androidQiblaVisit && !document.hidden && !stoppedForQiblaVisit && cfg.qiblaSound)
++      compassAudioReady = compassAudio.unlock();
++  }
++
++  // A native deep link needs no motion prompt. A deliberate tap on the dial
++  // still unlocks WebView audio on devices that require a web user gesture.
++  if (native) $('qiblaPanel').addEventListener('click', event => {
++    if (event.isTrusted && qiblaCompassOn && !event.target.closest('#startCompass, #qiblaChime'))
++      unlockAndroidCompassAudio();
++  });
++
++  $('startCompass').addEventListener('click', async event => {
++    if (native) {
++      if (qiblaCompassOn) {
++        stoppedForQiblaVisit = true;
++        stopCompass();
++      } else {
++        stoppedForQiblaVisit = false;
++        compassFailure = '';
++        if (event.isTrusted) unlockAndroidCompassAudio();
++        maybeStartAndroidCompass();
++      }
++      return;
++    }
++    const restart = qiblaCompassOn && compassReading?.jumped;
+     if (qiblaCompassOn || compassStarting) {
+       stopCompass();
+       if (!restart) return;
+@@ -2312,16 +2366,6 @@
+     compassFailure = '';
+     compassIssuesPlayed = new Set();
+     compassAudioReady = cfg.qiblaSound ? compassAudio.unlock() : null;
+-    if (native) {
+-      qiblaCompassOn = true;
+-      native.send('startCompass', { run });
+-      headingTimer = setTimeout(() => {
+-        if (qiblaCompassOn && !compassReading) dropAndroidHeading('stale');
+-      }, 1700);
+-      renderQibla();
+-      void loadVariation().then(renderQibla);
+-      return;
+-    }
+     if (typeof DeviceOrientationEvent === 'undefined' || !window.isSecureContext) {
+       failCompass('Use the bearing below, or open Salah over HTTPS on a phone with a compass.');
+       return;
+@@ -2757,12 +2801,18 @@
+ 
+   const screenIds = {today:'today', qibla:'qiblaPanel', fasting:'fastingPanel', dates:'datesPanel', learn:'learnPanel',
+     sounds:'soundPanel', settings:'settingsDialog'};
+-  function showScreen(target) {
++  function showScreen(target, fromUser = false) {
+     if (target === 'compare') {
+       target = 'settings';
+       $('comparisonPanel').open = true;
+     }
+     if (!Object.hasOwn(screenIds, target)) target = 'today';
++    if (native && androidQiblaVisit !== (target === 'qibla')) {
++      androidQiblaVisit = target === 'qibla';
++      stoppedForQiblaVisit = false;
++      compassFailure = '';
++      $('startCompass').textContent = 'Start compass';
++    }
+     for (const [name,id] of Object.entries(screenIds)) {
+       $(id).hidden = name !== target;
+     }
+@@ -2783,6 +2833,8 @@
+     if (target === 'fasting') renderFasting();
+     if (target === 'dates') renderIslamicDates(todayKey());
+     if (target === 'qibla') {
++      if (fromUser) unlockAndroidCompassAudio();
++      maybeStartAndroidCompass();
+       renderQibla();
+       void loadVariation().then(renderQibla);
+     } else if (qiblaCompassOn || compassStarting) stopCompass();
+@@ -2805,7 +2857,7 @@
+       openRemembrance(reader[1], reader[2]);
+       return true;
+     }
+-    if (screen !== 'today') return false;
++    if (screen !== 'today' && !(native && screen === 'qibla')) return false;
+     showScreen(screen);
+     return true;
+   }
+@@ -2815,7 +2867,7 @@
+   window.addEventListener('hashchange', openRemembranceLink);
+   document.querySelector('.app-dock').addEventListener('click', e => {
+     const button = e.target.closest('button[data-screen-target]');
+-    if (button) showScreen(button.dataset.screenTarget);
++    if (button) showScreen(button.dataset.screenTarget, e.isTrusted);
+   });
+   document.querySelector('.app-dock').addEventListener('keydown',e=>{
+     const controls=[...document.querySelectorAll('.app-dock button')];
+@@ -2823,7 +2875,7 @@
+     if(idx<0||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+     e.preventDefault();
+     const next=e.key==='Home'?0:e.key==='End'?controls.length-1:(idx+((e.key==='ArrowRight') !== isArabic ? 1 : -1)+controls.length)%controls.length;
+-    controls[next].tabIndex=0;controls[next].focus();showScreen(controls[next].dataset.screenTarget);
++    controls[next].tabIndex=0;controls[next].focus();showScreen(controls[next].dataset.screenTarget, e.isTrusted);
+   });
+   document.querySelector('.brand').addEventListener('click', event => {
+     event.preventDefault();
+@@ -2841,6 +2893,7 @@
+     store();
+     permissionSetup.close();
+     renderLocationState();
++    maybeStartAndroidCompass();
+     if (!useDevice) return;
+     void audio.unlock();
+     try {
+@@ -2933,16 +2986,9 @@
+     native.on('compass', readAndroidCompass);
+     native.on('compassFocus', message => {
+       const focused = message.focused === true;
+-      if (compassFocused === focused) return;
+       compassFocused = focused;
+-      if (qiblaCompassOn) {
+-        if (!focused) dropAndroidHeading('stale');
+-        else {
+-          androidHeading.reset();
+-          if (cfg.qiblaSound) compassAudioReady = compassAudio.resume();
+-          dropAndroidHeading('checking');
+-        }
+-      }
++      if (focused) maybeStartAndroidCompass();
++      else if (qiblaCompassOn) stopCompass();
+     });
+     native.on('scheduleStatus', status => {
+       if ((status.wake?.playback && !nativeStatus?.wake?.playback) ||
+@@ -2973,6 +3019,7 @@
+         pauseLocationAndCompass();
+       } else {
+         startTracking();
++        maybeStartAndroidCompass();
+         checkPrayerReminders();
+         cacheAdhansAutomatically();
+         showAccessRecovery();
+diff --git a/web/build-info.js b/web/build-info.js
+index 55e223e..3d272b1 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.14","versionCode":33,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.15","versionCode":34,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass.js b/web/compass.js
+index b86466a..68d96ec 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -201,6 +201,9 @@
+   }
+ 
+   const androidHeadingTimeout = 620;
++  const magneticPairWhileStill = 220;
++  const nominalHeadingWindow = 278;
++  const slowHeadingWindow = 555;
+ 
+   // A quick, provisional pointer and a confirmed alignment are deliberately
+   // separate. Vendor accuracy reports and the second magnetic reading refine
+@@ -219,7 +222,10 @@
+       visible = false;
+       recoveryWait = wait;
+     }
+-    function unconfirm() { signal = magneticSignal = null; }
++    function unconfirm(input, noContact = false) {
++      signal = null;
++      if (input !== 'rotation' || noContact) magneticSignal = null;
++    }
+     function reject(reason) {
+       pause(reason === 'jump' ? 160 : 0);
+       return { heading:null, reason, steady:false, confirmed:false };
+@@ -267,7 +273,7 @@
+       const delta = current ? signedTurn(current.raw, heading) : 0;
+       const turnRate = elapsed > 0 ? Math.abs(delta / elapsed * 1000) : 0;
+       const quiet = yaw === null || yaw <= 9;
+-      const magneticFresh = Number.isFinite(fieldAge) && fieldAge <= 90;
++      const magneticFresh = Number.isFinite(fieldAge) && fieldAge <= (quiet ? magneticPairWhileStill : 90);
+       const compensated = magneticFresh && Number.isFinite(fieldTime) && fieldTime <= time
+         ? (Math.abs(time - fieldTime) < 2 ? 0 : observedTurn(fieldTime, time)) : null;
+       const magneticNow = magneticFresh && Number.isFinite(magneticHeading) && (quiet || compensated !== null)
+@@ -301,15 +307,20 @@
+       const deliberateSmallTurn = steps.length >= 3 && Math.abs(walked) >= .65 &&
+         Math.abs(walked) >= path * .86 && (yaw === null || yaw >= 1.6);
+       const moving = deliberateSmallTurn || (yaw !== null && yaw >= 8);
+-      current = { raw:heading, time, magnetic:magneticNow };
++      current = { raw:heading, time };
+       observations.push(current);
+-      while (observations[0]?.time < time - 278 || observations.length > 32) observations.shift();
++      while (observations[0]?.time < time - slowHeadingWindow || observations.length > 32) observations.shift();
+       if (!first) first = { time, frames:0 };
+       first.frames++;
+       if (!visible && first.frames >= (recoveryWait ? 3 : 2) &&
+           time - first.time >= (recoveryWait || 23)) visible = true;
+ 
+-      const offsets = observations.map(row => signedTurn(heading, row.raw)).sort((a, b) => a - b);
++      // Don't infer an unstable heading just because Android delivers fewer
++      // frames. Preserve the quick window on a fast stream, or reach back for
++      // five distinct samples in a still bounded, gap-checked window.
++      const recent = observations.filter(row => time - row.time <= nominalHeadingWindow);
++      const sampleWindow = recent.length >= 5 ? recent : observations.slice(-5);
++      const offsets = sampleWindow.map(row => signedTurn(heading, row.raw)).sort((a, b) => a - b);
+       const middle = values => (values[Math.floor((values.length - 1) / 2)] + values[Math.ceil((values.length - 1) / 2)]) / 2;
+       const centralSpread = values => {
+         const trim = Math.floor(values.length / 4);
+@@ -328,7 +339,8 @@
+         const gain = fast ? 1 : 1 - Math.exp(-elapsed / (moving ? 36 : 142));
+         if (moving || Math.abs(change) >= .18) shown = normalise(shown + change * gain);
+       }
+-      const sufficientWindow = offsets.length >= 5 && time - observations[0].time >= 185;
++      const sufficientWindow = sampleWindow.length >= 5 && time - sampleWindow[0].time >= 185 &&
++        sampleWindow.every((row, index) => index === 0 || row.time - sampleWindow[index - 1].time <= 180);
+       const steady = sufficientWindow && quiet && !moving && !motionDoubt &&
+         centralSpread(offsets) <= 3.3 && offsets.at(-1) - offsets[0] <= 8;
+       const flat = level >= Math.cos(20 * rad);
+@@ -349,20 +361,39 @@
+       const expectedField = Number.isFinite(field?.strength) && Number.isFinite(fieldMicrotesla) &&
+         Math.abs(fieldMicrotesla - field.strength) <= Math.max(5.5, field.strength * .13) &&
+         Number.isFinite(field?.dip) && Number.isFinite(fieldDip) && Math.abs(fieldDip - field.dip) <= 11;
+-      const plausiblePair = separateReference === true && quality !== -1 && goodRaw && flat &&
+-        !fieldDoubt && !motionDoubt && expectedField && quiet && disagreement !== null && disagreement <= 6.8;
+-      magneticSignal = accumulate(magneticSignal, plausiblePair);
+-      const referenceOffsets = observations.filter(row => row.magnetic !== null)
+-        .map(row => signedTurn(heading, row.magnetic)).sort((a, b) => a - b);
+-      const paired = sufficientWindow && referenceOffsets.length >= 5 && centralSpread(referenceOffsets) <= 2.8 &&
++      const eligibleRaw = separateReference === true && quality !== -1 && goodRaw &&
++        flat && !fieldDoubt && !motionDoubt && !moving && quiet && expectedField;
++      const freshStamp = Number.isFinite(fieldTime) && fieldTime <= time + 48 &&
++        Math.abs(time - fieldTime) <= magneticPairWhileStill;
++      const plausiblePair = eligibleRaw && freshStamp && disagreement !== null && disagreement <= 6.8;
++      // Count genuinely different magnetometer measurements. Rotation reports
++      // can arrive faster than those measurements or out of phase with them.
++      // Reusing one fresh field for comparison does not make it a new witness.
++      const newWitness = plausiblePair && (!magneticSignal || fieldTime > magneticSignal.last);
++      if (!eligibleRaw || (disagreement !== null && disagreement > 6.8) ||
++          (magneticSignal && !newWitness && time - magneticSignal.last > magneticPairWhileStill)) magneticSignal = null;
++      if (plausiblePair && (!magneticSignal || fieldTime > magneticSignal.last)) {
++        if (!magneticSignal || fieldTime - magneticSignal.last > magneticPairWhileStill)
++          magneticSignal = { time, arrival, last:fieldTime, count:0, refs:[] };
++        magneticSignal.count++;
++        magneticSignal.last = fieldTime;
++        magneticSignal.refs.push({ time:fieldTime, heading:magneticNow });
++        while (magneticSignal.refs[0]?.time < time - 820 || magneticSignal.refs.length > 26)
++          magneticSignal.refs.shift();
++      }
++      const referenceOffsets = (magneticSignal?.refs ?? [])
++        .map(row => signedTurn(heading, row.heading)).sort((a, b) => a - b);
++      const paired = sufficientWindow && referenceOffsets.length >= 3 && centralSpread(referenceOffsets) <= 2.8 &&
+         Math.abs(middle(referenceOffsets) - middle(offsets)) <= 3.2;
+       const checkedBy = signal?.frames >= 5 && time - signal.time >= 345 && arrival - signal.arrival >= 240 ? 'reported' :
+-        magneticSignal?.frames >= 10 && time - magneticSignal.time >= 680 && arrival - magneticSignal.arrival >= 505 && paired
+-          ? 'magnetic' : null;
++        magneticSignal?.count >= 5 && time - magneticSignal.time >= 680 &&
++          arrival - magneticSignal.arrival >= 505 && paired ? 'magnetic' : null;
++      const alignmentHint = checkedBy ? '' : fieldDoubt || (disagreement !== null && disagreement > 6.8)
++        ? 'disagreement' : eligibleRaw ? 'checking' : 'uncertain';
+       if (!visible) return { heading:null, reason:'checking', steady:false, confirmed:false };
+ 
+       return { heading:shown, center, rawHeading:heading, steady, moving,
+-        speed:yaw ?? turnRate, reason:'', confirmed:checkedBy !== null, checkedBy, time };
++        speed:yaw ?? turnRate, reason:'', confirmed:checkedBy !== null, checkedBy, alignmentHint, time };
+     }
+ 
+     reset();
+diff --git a/web/locales.js b/web/locales.js
+index 6758118..ed57c7f 100644
+--- a/web/locales.js
++++ b/web/locales.js
+@@ -386,6 +386,8 @@ Keep your phone flat and still. If it stays stuck, tap Restart compass.|أبقِ
+ Keep your phone flat and still. If it keeps shifting, try taking off a magnetic case.|أبقِ هاتفك أفقياً وثابتاً. إذا استمر تغيّر القراءة، جرّب نزع الغطاء المغناطيسي.
+ Compass direction unavailable|تعذّر تحديد الاتجاه بالبوصلة
+ Compass estimate|قراءة تقريبية للبوصلة
++Close, but the compass isn’t sure yet.|أنت قريب من القبلة، لكن قراءة البوصلة لم تستقر بعد.
++Close, but the compass readings disagree.|أنت قريب من القبلة، لكن قراءات البوصلة غير متطابقة.
+ Use this as a guide. The bearings are below.|هذه قراءة تقريبية. زوايا القبلة أدناه.
+ Keep the screen facing up.|اجعل الشاشة نحو الأعلى.
+ Move your phone a little and hold it still.|حرّك هاتفك قليلاً ثم ثبّته.
+diff --git a/web/tests/test-android-access-qibla.py b/web/tests/test-android-access-qibla.py
+index f018cb2..847a1f5 100644
+--- a/web/tests/test-android-access-qibla.py
++++ b/web/tests/test-android-access-qibla.py
+@@ -263,11 +263,13 @@ try:
+         })""", latest('startLocation')['run'])
+         isha = next(event for event in latest('replacePlan')['events'] if event['kind'] == 'third')
+         assert isha['target'] - isha['at'] == 600_000
++        assert latest('startCompass') is None
++        page.evaluate("android('compassFocus', {focused:true})")
+         page.locator('[data-screen-target="qibla"]').click()
+         expect(page.locator('#qiblaBearing')).to_have_text('114.3°')
+         expect(page.locator('#qiblaMagneticBearing')).to_have_text('116.1°')
+         expect(page.locator('#qiblaDistance')).to_have_text('5,397 km')
+-        page.locator('#startCompass').click()
++        expect(page.locator('#startCompass')).to_have_text('Stop compass')
+         run = latest('startCompass')['run']
+ 
+         def sample(ms, offset=.1, end=None, **values):
+@@ -299,7 +301,7 @@ try:
+         sample(310, accuracy=None, quality=1)
+         expect(dial).to_have_attribute('data-state', 'close')
+         expect(angle).to_have_text(re.compile(r"^[0-9.]+°$"))
+-        expect(page.locator('#qiblaAccuracy')).to_have_text('Compass estimate')
++        expect(page.locator('#qiblaAccuracy')).to_have_text('Close, but the compass isn’t sure yet.')
+         expect(page.locator('#qiblaCalibration')).to_be_hidden()
+         assert latest('alignmentHaptic') is None
+         sample(1730, accuracy=None, quality=1)
+@@ -335,7 +337,30 @@ try:
+         before = guide_count()
+         sample(350, offset=82, end=105)
+         assert guide_count() == before
+-        expect(angle).to_have_text('—')
++        expect(dial).not_to_have_class(re.compile(r'\blive\b'))
++        expect(page.locator('#startCompass')).to_have_text('Start compass')
++        assert latest('stopCompass')
++        page.evaluate("android('compassFocus', {focused:true})")
++        expect(page.locator('#startCompass')).to_have_text('Stop compass')
++        resumed = latest('startCompass')['run']
++        assert resumed > run
++        page.locator('#startCompass').click()
++        expect(page.locator('#startCompass')).to_have_text('Start compass')
++        page.evaluate("""
++            android('activity', {visible:false});
++            android('compassFocus', {focused:false});
++            android('activity', {visible:true});
++            android('compassFocus', {focused:true});
++        """)
++        page.evaluate("""run => android('location', {
++            run, status:'fix', lat:54.9966, lng:-7.3086, accuracy:8, fixedAt:Date.now()
++        })""", latest('startLocation')['run'])
++        page.locator('[data-screen-target="qibla"]').click()
++        assert latest('startCompass')['run'] == resumed
++        page.locator('[data-screen-target="today"]').click()
++        page.evaluate("android('widget', {screen:'qibla'})")
++        expect(page.locator('#startCompass')).to_have_text('Stop compass')
++        assert latest('startCompass')['run'] > resumed
+         assert not errors, errors
+         browser.close()
+ finally:
+diff --git a/web/tests/test-android-compass-cadence.cjs b/web/tests/test-android-compass-cadence.cjs
+new file mode 100644
+index 0000000..6d08774
+--- /dev/null
++++ b/web/tests/test-android-compass-cadence.cjs
+@@ -0,0 +1,74 @@
++'use strict';
++const test=require('node:test'), assert=require('node:assert/strict'), path=require('node:path');
++const root=path.resolve(process.argv[2]||path.join(__dirname,'..'));
++const {createAndroidHeadingGate,createAlignmentIndicator,createTurnDetents,signedTurn}=require(path.join(root,'compass.js'));
++const target=116.048, field={ strength:49,dip:67 };
++function simulate({steps=[33],raw=164,deflect=.5,status=1,timespan=9800,alter=(x)=>x,after=null}={}){
++  const gate=createAndroidHeadingGate(), indicator=createAlignmentIndicator(2);
++  let time=4000, first=null;
++  const rows=[];
++  for(let i=0;time-4000<timespan;i++){
++    time+=steps[i%steps.length];
++    const fieldTime=3900+Math.floor((time-3900)/raw)*raw;
++    const age=time-fieldTime;
++    const rawHeading=target+deflect+Math.sin(i*.63)*.34;
++    const data=alter({time,receivedAt:time+2,level:1,portrait:true,heading:rawHeading,quality:status,
++      accuracy:status>=2?4:27,magneticQuality:3,separateReference:true,weakMagnetic:false,
++      fieldAge:age,fieldTime,fieldMicrotesla:49,fieldDip:67,magneticHeading:age<=220?target+deflect:null},i);
++    after?.(gate,i);
++    gate.recordRotation(0,time-1);
++    const actual=gate.read(data,time+2,field);
++    const d=Number.isFinite(actual.heading)&&Number.isFinite(actual.center) ?
++      Math.max(Math.abs(signedTurn(target,actual.heading)),Math.abs(signedTurn(target,actual.center))) : null;
++    const green=indicator.check(time,d,actual.confirmed,actual.steady,actual.moving);
++    if(green&&first===null)first=time-4000;
++    rows.push({green,actual,time,fieldTime});
++  }
++  return {first,rows};
++}
++test('a slow source can still gather five distinct heading frames around a settled angle',()=>{
++  for(const steps of [[70],[80],[100],[118],[49,71,92,118,82,55,67,94]]){
++    const got=simulate({steps,status:3});
++    assert(got.first>300&&got.first<=1000,JSON.stringify({steps,first:got.first}));
++    for(const row of got.rows.slice(18))assert(row.green,JSON.stringify({steps,row}));
++  }
++});
++test('a clean raw magnetic stream can corroborate an independently paced LOW rotation stream',()=>{
++  for(const steps of [[33],[24,35,43,40,30],[74,90,112,108,75]])for(const raw of [122,164,185,204]){
++    const got=simulate({steps,raw});
++    assert(got.first>650&&got.first<=1500,JSON.stringify({steps,raw,first:got.first}));
++    assert(got.rows.at(-1).green,JSON.stringify({steps,raw,last:got.rows.at(-1)}));
++  }
++});
++test('repeating one magnetometer reading cannot stand in for distinct fresh measurements',()=>{
++ const got=simulate({alter:x=>({...x,fieldTime:3999,fieldAge:12,magneticHeading:target+.5})});
++ assert.equal(got.first,null);
++ assert(got.rows.filter(r=>r.actual.heading!==null).length>50);
++});
++test('a late raw sample does not hide the quick pointer or offer a green lock after losing freshness',()=>{
++ const got=simulate({raw:1300});
++ assert.equal(got.first,null);
++ assert(got.rows.filter(r=>r.actual.heading!==null).length>50);
++});
++test('outside 2°, conflicting fields and extremely sparse headings stay out of green',()=>{
++ for(const v of [{status:3,deflect:2.3},{alter:x=>({...x,magneticHeading:target+12})},
++  {steps:[325,370]},{alter:x=>({...x,fieldDip:37})},{alter:x=>({...x,magneticQuality:0})}]){
++   assert.equal(simulate(v).first,null);
++ }
++});
++test('credible magnetic consensus survives a rotation-accuracy callback, but not a raw sensor quality loss',()=>{
++ let got=simulate({after:(gate,i)=>{if(i>=70&&i%7===0)gate.unconfirm('rotation');}});
++ assert(got.rows.slice(70).every(r=>r.green));
++ got=simulate({after:(gate,i)=>{if(i===70)gate.unconfirm('magnetic');}});
++ assert(got.rows[69].green&&!got.rows[70].green);
++ assert(got.rows.at(-1).green);
++});
++test('the angular click cadence remains bounded and silent for a stationary compass',()=>{
++ const pulse=createTurnDetents();let audible=0,previous=-999;
++ for(let i=1;i<101;i++){
++   const time=i*33,tick=pulse.check(time,(340+i*12)%360,60,true,364);
++   if(tick){ assert(time-previous>=61);previous=time;audible+=tick; }
++ }
++ assert(audible>=85&&audible<=100);
++ for(let i=101;i<=130;i++)assert.equal(pulse.check(i*33,(340+100*12)%360,60,true,0),0);
++});
+diff --git a/web/tests/test-android-compass-stability.cjs b/web/tests/test-android-compass-stability.cjs
+index eea7362..1642fa5 100644
+--- a/web/tests/test-android-compass-stability.cjs
++++ b/web/tests/test-android-compass-stability.cjs
+@@ -13,7 +13,8 @@ function sensor() {
+     time+=duration;
+     if(yaw!==null)gate.recordRotation(-yaw,time-1);
+     return gate.read({ time,receivedAt:time+2,heading:norm(heading),portrait:true,level:1,accuracy:4,
+-      quality:3,magneticQuality:3,separateReference:true,weakMagnetic:false,fieldAge:1,fieldTime:time-1,
++      // Native fieldTime and fieldAge describe the same independently timed sensor event.
++      quality:3,magneticQuality:3,separateReference:true,weakMagnetic:false,fieldAge:1,fieldTime:time-(flags.fieldAge ?? 1),
+       fieldMicrotesla:49,fieldDip:67,magneticHeading:norm(heading),...flags},time+lag,wmm);
+   };
+   const glow=(target,row)=>mark.check(row.time, Number.isFinite(row.heading)&&Number.isFinite(row.center)
+@@ -46,13 +47,14 @@ test('Samsung-like LOW / unknown / broad numerical estimate earns green only fro
+     }
+     a(out.slice(35).every(x=>x.ind),JSON.stringify(out.slice(30,40)));
+     a(out.slice(35).every(x=>x.row.checkedBy==='magnetic'&&Math.abs(signedTurn(x.row.heading,117))<.54));
+-    // One raw value is chance; the candidate never trusts an old reference.
+-    const stale=f.next(117,{...flags,fieldAge:910,magneticHeading:117});
+-    a(!stale.confirmed);a(!f.glow(116,stale));
++    // A late report can overlap recent good data, but cannot refresh confidence.
++    const stale=f.many(10,117,{...flags,fieldAge:910,magneticHeading:117});
++    const last=stale.at(-1);
++    a(!last.confirmed);a(!f.glow(116,last));
+   }
+ });
+ test('wide or missing accuracy without a credible separate and local magnetic check stays amber',()=>{
+-  for(const extras of [{magneticHeading:null},{magneticHeading:135},{fieldAge:105},{fieldMicrotesla:77},
++  for(const extras of [{magneticHeading:null},{magneticHeading:135},{fieldAge:225},{fieldMicrotesla:77},
+       {fieldDip:35},{separateReference:false},{magneticQuality:0},{magneticQuality:1},{quality:-1},
+       {quality:0,magneticQuality:null}]){
+     const f=sensor();
