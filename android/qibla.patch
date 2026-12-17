@@ -206,10 +206,18 @@ index eb9d506..0e1f97c 100644
          inputs.stopLocation();
          inputs.stopCompass();
 diff --git a/web/app.js b/web/app.js
-index 3471937..4612d09 100644
+index 3471937..4ea30ed 100644
 --- a/web/app.js
 +++ b/web/app.js
-@@ -1769,6 +1769,8 @@
+@@ -1764,11 +1764,16 @@
+     'South-east','South-south-east','S','South-south-west','South-west','West-south-west','W','West-north-west','North-west','North-north-west'];
+   const compassLetters = ['compassNorth', 'compassEast', 'compassSouth', 'compassWest'];
+   const compassFailureNotes = [[520, 0, .18, .13], [370, .21, .25, .13]];
++  // Android's prayer-audio slider must not silence the separate Compass feedback
++  // setting. The device media volume still controls the actual output.
++  const compassAudio = native ? SalahAudio.create(100) : audio;
+   const alignmentLimit = 2;
+   const levelLimit = Math.cos(25 * Math.PI / 180);
    const androidLevelLimit = Math.cos(20 * Math.PI / 180);
    const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
    const headingFilter = createHeadingFilter(native ? 3 : 5);
@@ -218,7 +226,32 @@ index 3471937..4612d09 100644
    let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
    let lastQiblaPlace, qiblaTarget;
    let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
-@@ -1866,6 +1868,7 @@
+@@ -1781,12 +1786,12 @@
+   let compassCueDistance = null, compassTickAt = -Infinity;
+   function playCompassChime(notes) {
+     if (!cfg.qiblaSound) return;
+-    if (audio.chime(notes)) return;
++    if (compassAudio.chime(notes)) return;
+     const run = compassRun;
+     const stillOnCompass = () => run === compassRun && cfg.qiblaSound && !$('qiblaPanel').hidden && !document.hidden;
+     void compassAudioReady?.then(async () => {
+-      if (!stillOnCompass() || audio.chime(notes)) return;
+-      if (await audio.unlock() && stillOnCompass()) audio.chime(notes);
++      if (!stillOnCompass() || compassAudio.chime(notes)) return;
++      if (await compassAudio.unlock() && stillOnCompass()) compassAudio.chime(notes);
+     });
+   }
+ 
+@@ -1806,7 +1811,7 @@
+     compassCueDistance = distance;
+     compassTickAt = now;
+     if (!cfg.qiblaSound) return;
+-    audio.chime(compassTickNotes);
++    compassAudio.chime(compassTickNotes);
+     if (native) native.send('compassTick');
+     else navigator.vibrate?.(12);
+   }
+@@ -1866,6 +1871,7 @@
      if (!qiblaTarget) {
        $('qiblaTurnAngle').textContent = '—';
        alignmentChimed = false;
@@ -226,7 +259,7 @@ index 3471937..4612d09 100644
        checkCompassProblem('');
        return;
      }
-@@ -1961,13 +1964,25 @@
+@@ -1961,13 +1967,25 @@
  
      const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden;
      cueCompassProgress(feedbackActive ? difference : null);
@@ -256,7 +289,7 @@ index 3471937..4612d09 100644
        alignmentChimed = true;
      }
    }
-@@ -2062,7 +2077,7 @@
+@@ -2062,7 +2080,7 @@
      } else {
        headingFilter.pause();
      }
@@ -265,20 +298,39 @@ index 3471937..4612d09 100644
      headingExpired = false;
      clearTimeout(headingTimer);
      headingTimer = setTimeout(() => {
-@@ -2109,6 +2124,8 @@
+@@ -2109,7 +2127,12 @@
      window.removeEventListener('devicemotion', motionHandler);
      window.removeEventListener('orientationchange', screenOrientationHandler);
      window.screen.orientation?.removeEventListener('change', screenOrientationHandler);
+-    native?.send('stopCompass');
 +    pulseUntil = -Infinity;
 +    androidAlignment?.reset();
-     native?.send('stopCompass');
++    if (native) {
++      compassAudio.stop();
++      native.send('stopCompass');
++    }
      qiblaCompassOn = false;
      compassStarting = false;
-@@ -2202,6 +2219,7 @@
+     compassReading = null;
+@@ -2151,7 +2174,7 @@
+     const run = ++compassRun;
+     compassFailure = '';
+     compassIssuesPlayed = new Set();
+-    compassAudioReady = cfg.qiblaSound ? audio.unlock() : null;
++    compassAudioReady = cfg.qiblaSound ? compassAudio.unlock() : null;
+     if (native) {
+       qiblaCompassOn = true;
+       native.send('startCompass', { run });
+@@ -2201,7 +2224,11 @@
+   $('qiblaChime').addEventListener('change', () => {
      cfg.qiblaSound = $('qiblaChime').checked;
      store();
-     if (cfg.qiblaSound) compassAudioReady = audio.unlock();
-+    else native?.send('cancelCompassPulse');
+-    if (cfg.qiblaSound) compassAudioReady = audio.unlock();
++    if (cfg.qiblaSound) compassAudioReady = compassAudio.unlock();
++    else if (native) {
++      compassAudio.stop();
++      native.send('cancelCompassPulse');
++    }
    });
  
    const fastingLabels = { fasted:'Fasted', due:'Missed', 'made-up':'Made up', 'make-up':'Make-up fast' };
