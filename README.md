@@ -4,7 +4,7 @@ Prayer times, Qibla and a fasting log for the UK and Ireland.
 
 ## Setup
 
-1. **Android:** [Download the signed Salah 1.6.12 APK](updates/Salah-Android-1.6.12.apk) and open it. If Salah is already installed, install over it without uninstalling. If you’re already on 1.6.11 or later, you can update from Settings instead.
+1. **Android:** [Download the signed Salah 1.6.13 APK](updates/Salah-Android-1.6.13.apk) and open it. If Salah is already installed, install over it without uninstalling. If you’re already on 1.6.11 or later, you can update from Settings instead.
 2. **iPhone:** [Open Salah](https://taim-7.github.io/salah-app/) in Safari. Use **Share → Add to Home Screen**. After the first visit, the timetable, Qibla and Learn work offline.
 3. **Other devices:** [Open Salah in your browser](https://taim-7.github.io/salah-app/).
 4. In **Settings**, pick a town or allow location access, choose your prayer calculation method, and set your language and sound preferences.
@@ -25,7 +25,7 @@ On iOS 16 or later, touch and hold the Lock Screen, choose Customise and add Scr
 
 ## Updates and Android development
 
-Salah 1.6.12 hides uncertain Qibla readings, shows how to calibrate, and clicks as you turn across small angle steps. It keeps the distinct near and exact cues. Compass audio follows the phone’s media volume. [Android source changes and tests](android/README.md).
+Salah 1.6.13 shows an estimated direction while the Android compass settles. Amber marks when you’re near the Qibla; a steady reading gets a separate green indicator and alignment cue. Compass audio follows the phone’s media volume. [Android source changes and tests](android/README.md).
 
 Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. From Android 1.6.11 onward, choose Download and install when offered, then confirm in Android’s installer.
 
@@ -37,4 +37,4 @@ The iPhone prayer widgets calculate times with Salah’s settings and the locati
 
 Dates shows the first and last days of Ramadan, the two Eids, Zakat al-Fitr and other observances with set dates or a defined range. The Hijri dates are estimates. Follow local crescent announcements for observances.
 
-On Android, Qibla guidance clicks and pulses follow how far and how fast you turn. A calibration guide appears instead of an uncertain heading. The near cue sounds around 5.5° and a distinct cue confirms alignment within 2°. The number shows how far you are off. Hold the phone flat after calibrating so the compass can settle and resume. Browser feedback depends on the device. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.
+On Android, Qibla clicks and pulses follow how far and how fast you turn. The number shows how far you’re off. If the compass keeps shifting, open **How to steady the compass**, then hold your phone flat after calibrating. With a steady reading, the near cue sounds at about 5.5° and a different cue sounds within 2°. Browser feedback depends on the device. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.

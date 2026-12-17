@@ -1961,33 +1961,33 @@
       help = compassFailure;
     } else if (compassStarting || (qiblaCompassOn && !compassReading)) {
       state = 'waiting'; cue = compassStarting ? 'Waiting for permission' : 'Finding your heading'; mark = '…';
-      help = headingExpired ? 'Move the phone slightly to refresh the reading.' : 'Hold the phone flat, away from metal.';
+      help = headingExpired ? 'Move your phone a little and hold it still.' : 'Keep your phone flat.';
     } else if (compassReading?.tilted) {
       state = 'weak'; mark = '!';
       cue = compassReading.portrait ? 'Hold your phone flat' : 'Turn your phone upright';
-      help = compassReading.portrait ? 'Keep the screen facing upwards.' : 'Use portrait orientation with the screen facing upwards.';
+      help = compassReading.portrait ? 'Keep the screen facing up.' : 'Use portrait orientation with the screen facing upwards.';
     } else if (jumped) {
-      state = 'waiting'; cue = 'Compass reading jumped'; mark = '…';
-      help = 'Hold the phone flat and steady. If the reading stays paused, tap Restart compass.';
+      state = 'waiting'; cue = 'Compass is settling'; mark = '…';
+      help = 'Keep your phone flat and still. If it stays stuck, tap Restart compass.';
     } else if (problem === 'interference') {
-      state = 'weak'; cue = 'Possible magnetic interference'; mark = '!';
-      help = 'Move away from metal and remove any magnetic case, then check again.';
+      state = 'weak'; cue = 'Compass is settling'; mark = '!';
+      help = 'Keep your phone flat and still. If it keeps shifting, try taking off a magnetic case.';
     } else if (problem) {
       state = 'weak'; mark = '!';
-      cue = problem === 'accuracy' ? 'Compass reading is weak' : 'Magnetic correction unavailable';
-      help = problem === 'accuracy' ? 'Move away from metal and magnetic cases, then try again.' :
+      cue = problem === 'accuracy' ? 'Compass is settling' : 'Compass direction unavailable';
+      help = problem === 'accuracy' ? 'Keep your phone flat and still.' :
         'Use the true bearing below.';
     } else if (live) {
       state = aligned ? 'aligned' : near ? 'near' : 'turn';
       cue = inRange ? (approximate || !aligned ? 'Approximate alignment' : 'Heading aligned') + ' · ' + angle + '° off' :
         near ? 'A little to the ' + turn : 'Turn ' + turn + ' ' + angle + '°';
       mark = inRange ? (aligned && !approximate ? '✓' : '≈') : direction < 0 ? '↶' : '↷';
-      help = !knownAccuracy ? 'This device gives no compass accuracy estimate.' :
-        approximate ? 'Approximate guide. Check the bearings below.' :
+      help = !knownAccuracy ? 'Compass estimate' :
+        approximate ? 'Use this as a guide. The bearings are below.' :
           native && inRange && !compassReading.steady ? 'Hold your phone flat and still.' : 'Hold your phone flat.';
     } else if (qiblaCompassOn && !correction) {
-      state = 'waiting'; cue = 'Finding magnetic correction'; mark = '…';
-      help = 'Keep the phone flat.';
+      state = 'waiting'; cue = 'Finding your heading'; mark = '…';
+      help = 'Keep your phone flat.';
     }
 
     const dial = $('qiblaDial'), status = $('qiblaAligned');
@@ -2002,7 +2002,7 @@
     $('qiblaAccuracy').hidden = !help;
     $('qiblaTurnAngle').textContent = waitingForHeading ? '—' : (live ? angle : qiblaTarget.bearing.toFixed(1)) + '°';
     $('qiblaTurnLabel').textContent = live ? (inRange ? 'From Qibla' : 'Turn ' + turn) :
-      waitingForHeading ? 'Compass paused' : 'From true north';
+      waitingForHeading ? 'Compass is settling' : 'From true north';
     if (qiblaCompassOn) $('startCompass').textContent = jumped ? 'Restart compass' : 'Stop compass';
     $('qiblaPrecisionRow').hidden = !compassReading || compassReading.tilted || compassReading.interfered ||
       jumped || (!knownAccuracy && validHeading);
