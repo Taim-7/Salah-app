@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "applicationId": "app.salah.prayer.ukireland",
-  "versionName": "1.6.13",
-  "versionCode": 32,
-  "apk": "Salah-Android-1.6.13.apk",
-  "sizeBytes": 14105157,
-  "sha256": "f0fb21b824ca484600c1cd1ab4d34ba05ecea2004ff6ab735a6f7afe1fcf8b25"
+  "versionName": "1.6.14",
+  "versionCode": 33,
+  "apk": "Salah-Android-1.6.14.apk",
+  "sizeBytes": 14109253,
+  "sha256": "2e1744f06b617dfd5cb0a4686be76c83146cfb0567445c3ee858bdb1dd30f4ca"
 }

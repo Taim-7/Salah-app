@@ -4,7 +4,7 @@ Prayer times, Qibla and a fasting log for the UK and Ireland.
 
 ## Setup
 
-1. **Android:** [Download the signed Salah 1.6.13 APK](updates/Salah-Android-1.6.13.apk) and open it. If Salah is already installed, install over it without uninstalling. If you’re already on 1.6.11 or later, you can update from Settings instead.
+1. **Android:** [Download the signed Salah 1.6.14 APK](updates/Salah-Android-1.6.14.apk) and open it. If Salah is already installed, install over it without uninstalling. If you’re already on 1.6.11 or later, you can update from Settings instead.
 2. **iPhone:** [Open Salah](https://taim-7.github.io/salah-app/) in Safari. Use **Share → Add to Home Screen**. After the first visit, the timetable, Qibla and Learn work offline.
 3. **Other devices:** [Open Salah in your browser](https://taim-7.github.io/salah-app/).
 4. In **Settings**, pick a town or allow location access, choose your prayer calculation method, and set your language and sound preferences.
@@ -25,7 +25,7 @@ On iOS 16 or later, touch and hold the Lock Screen, choose Customise and add Scr
 
 ## Updates and Android development
 
-Salah 1.6.13 shows an estimated direction while the Android compass settles. Amber marks when you’re near the Qibla; a steady reading gets a separate green indicator and alignment cue. Compass audio follows the phone’s media volume. [Android source changes and tests](android/README.md).
+Salah 1.6.14 shows an estimated direction while the Android compass settles. Amber marks when you’re near the Qibla; a steady reading gets a separate green indicator and alignment cue. Compass audio follows the phone’s media volume. [Android source changes and tests](android/README.md).
 
 Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. From Android 1.6.11 onward, choose Download and install when offered, then confirm in Android’s installer.
 
