@@ -644,7 +644,7 @@ index 6758118..ed57c7f 100644
  Keep the screen facing up.|اجعل الشاشة نحو الأعلى.
  Move your phone a little and hold it still.|حرّك هاتفك قليلاً ثم ثبّته.
 diff --git a/web/tests/test-android-access-qibla.py b/web/tests/test-android-access-qibla.py
-index f018cb2..eba0ed2 100644
+index f018cb2..847a1f5 100644
 --- a/web/tests/test-android-access-qibla.py
 +++ b/web/tests/test-android-access-qibla.py
 @@ -263,11 +263,13 @@ try:
@@ -671,7 +671,7 @@ index f018cb2..eba0ed2 100644
          expect(page.locator('#qiblaCalibration')).to_be_hidden()
          assert latest('alignmentHaptic') is None
          sample(1730, accuracy=None, quality=1)
-@@ -335,7 +337,27 @@ try:
+@@ -335,7 +337,30 @@ try:
          before = guide_count()
          sample(350, offset=82, end=105)
          assert guide_count() == before
@@ -691,6 +691,9 @@ index f018cb2..eba0ed2 100644
 +            android('activity', {visible:true});
 +            android('compassFocus', {focused:true});
 +        """)
++        page.evaluate("""run => android('location', {
++            run, status:'fix', lat:54.9966, lng:-7.3086, accuracy:8, fixedAt:Date.now()
++        })""", latest('startLocation')['run'])
 +        page.locator('[data-screen-target="qibla"]').click()
 +        assert latest('startCompass')['run'] == resumed
 +        page.locator('[data-screen-target="today"]').click()
