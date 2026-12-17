@@ -1,0 +1,668 @@
+diff --git a/app/src/main/java/app/salah/prayer/CompassCheckReport.java b/app/src/main/java/app/salah/prayer/CompassCheckReport.java
+new file mode 100644
+index 0000000..3cd7be5
+--- /dev/null
++++ b/app/src/main/java/app/salah/prayer/CompassCheckReport.java
+@@ -0,0 +1,40 @@
++package app.salah.prayer;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++
++/** Constructs the local clipboard text from bounded, non-identifying counters only. */
++final class CompassCheckReport {
++    private static final String[][] FIELDS = {
++            {"Frames", "heading ignored invalid jump expired tilt missing rotation-advice magnetic-advice"},
++            {"Cadence", "head-0-55ms head-56-120ms head-121-180ms head-over-180ms raw-new raw-0-90ms raw-91-220ms raw-over-220ms"},
++            {"Posture", "flat tilted-20-26 tilted-over-26 landscape level-missing moving"},
++            {"Rotation", "q2-3 q1 q0 q-1 q-unknown accuracy-0-10 accuracy-wide accuracy-missing eligible confirmed"},
++            {"Magnetometer", "q2-3 q1 q0 q-1 q-unknown independent pair-missing field-outside agree disagree witnesses-max confirmed"},
++            {"Dial", "correction-ready correction-pending correction-unavailable live pointer-within-2 raw-within-2 center-within-2 both-within-2 pointer-only-within-2 steady green"},
++            {"Changes", "green-entered lost-reading lost-confidence lost-stillness lost-range lost-other"},
++            {"Feedback", "enabled turn-requests near-requests exact-requests"}
++    };
++
++    private CompassCheckReport() {}
++
++    static String format(JSONArray groups) throws JSONException {
++        Wire.check(groups.length() == FIELDS.length, "Compass check dimensions");
++        StringBuilder summary = new StringBuilder("Salah Qibla check v1 | Android ")
++                .append(BuildConfig.VERSION_NAME).append(" | 8 seconds");
++        for (int i = 0; i < FIELDS.length; i++) {
++            String[] names = FIELDS[i][1].split(" ");
++            JSONArray counts = groups.getJSONArray(i);
++            Wire.check(counts.length() == names.length, "Compass check dimensions");
++            summary.append('\n').append(FIELDS[i][0]).append(':');
++            for (int j = 0; j < names.length; j++) {
++                Object value = counts.get(j);
++                Wire.check(value instanceof Number, "Compass check count");
++                double n = ((Number) value).doubleValue();
++                Wire.check(Double.isFinite(n) && n == Math.rint(n) && n >= 0 && n <= 1000, "Compass check count");
++                summary.append(' ').append(names[j]).append('=').append((int) n);
++            }
++        }
++        return summary.toString();
++    }
++}
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index fc11f1a..cdf80aa 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -4,6 +4,8 @@ import android.Manifest;
+ import android.app.Activity;
+ import android.app.KeyguardManager;
+ import android.content.ActivityNotFoundException;
++import android.content.ClipData;
++import android.content.ClipboardManager;
+ import android.content.ComponentName;
+ import android.content.Intent;
+ import android.content.SharedPreferences;
+@@ -315,6 +317,24 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         return inputs.canConfirmCompass(run, time);
+     }
+ 
++    private void copyQiblaCheck(JSONObject entry) throws JSONException {
++        long attempt = Wire.integer(entry, "attempt", 1, Integer.MAX_VALUE);
++        boolean copied = false;
++        if (resumed && ready && visible && hasWindowFocus()) {
++            try {
++                ClipboardManager clipboard = getSystemService(ClipboardManager.class);
++                String report = CompassCheckReport.format(entry.getJSONArray("counts"));
++                if (clipboard != null) {
++                    clipboard.setPrimaryClip(ClipData.newPlainText("Salah Qibla check", report));
++                    copied = true;
++                }
++            } catch (JSONException | RuntimeException ignored) {
++                // The local on-screen report is still selectable if copying fails.
++            }
++        }
++        send(Wire.json("type", "qiblaCheckCopy", "attempt", attempt, "copied", copied));
++    }
++
+     private void handleMessage(String data) {
+         String type = "";
+         try {
+@@ -366,6 +386,9 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                 case "cancelCompassPulse":
+                     compassPulse.stop();
+                     break;
++                case "copyQiblaCheck":
++                    copyQiblaCheck(entry);
++                    break;
+                 case "compassGuide":
+                     if (freshCompassCue(entry, false) && Wire.number(entry, "distance", 2, 180) > 2) {
+                         compassPulse.guide(web);
+diff --git a/web/app.js b/web/app.js
+index 2e354ff..b1da5b3 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1797,6 +1797,7 @@
+   let compassReading = null, magneticVariation = null, magneticField = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
++  let qiblaCheck = null, qiblaCheckTimer, qiblaCheckResult = null, qiblaCopyTimer, qiblaCopyAttempt = 0;
+   let compassAudioReady = null, compassFailure = '', compassProblem = '';
+   let variationPromise = null, variationKey = '', variationFailed = false;
+   let headingTimer = null, compassProblemTimer = null;
+@@ -1906,7 +1907,7 @@
+     }
+   }
+ 
+-  function renderQibla() {
++  function renderQibla(afterHeading = false) {
+     if (lastQiblaPlace !== currentPlace) {
+       lastQiblaPlace = currentPlace;
+       qiblaTarget = currentPlace && qiblaGeodesic(currentPlace.lat, currentPlace.lng);
+@@ -1950,6 +1951,14 @@
+     const steadyDistance = Math.max(difference, centerDifference);
+     const aligned = native ? androidAlignmentMark.check(compassReading?.time, steadyDistance,
+       live && canConfirmAlignment, compassReading?.steady, compassReading?.moving) : live && inRange;
++    if (afterHeading === true && qiblaCheck) qiblaCheck.picture({
++      correction:correction ? 'ready' : variationFailed ? 'unavailable' : 'pending',
++      live, pointerWithin:live && inRange,
++      rawWithin:live && Number.isFinite(compassReading?.rawHeading) && rawDifference <= alignmentLimit + 1e-9,
++      centerWithin:live && Number.isFinite(compassReading?.center) && centerDifference <= alignmentLimit + 1e-9,
++      steady:compassReading?.steady === true, moving:compassReading?.moving === true,
++      confirmed:canConfirmAlignment, green:aligned
++    });
+     const turn = direction < 0 ? 'left' : 'right';
+     const reason = compassReading?.reason || '';
+     const jumped = qiblaCompassOn && (native ? reason === 'jump' : !!compassReading?.jumped);
+@@ -1983,7 +1992,8 @@
+         'Turn ' + turn + ' ' + angle + '°';
+       mark = aligned ? '✓' : nearby ? '•' : direction < 0 ? '↶' : '↷';
+       help = !canConfirmAlignment && inRange
+-        ? (compassReading.alignmentHint === 'disagreement' ? 'Close, but the compass readings disagree.' :
++        ? (compassReading.flatForAlignment === false ? 'Hold your phone flatter, with the screen facing up.' :
++          compassReading.alignmentHint === 'disagreement' ? 'Close, but the compass readings disagree.' :
+           'Close, but the compass isn’t sure yet.')
+         : !canConfirmAlignment || compassReading.checkedBy === 'magnetic' ? 'Compass estimate' :
+           nearby && !compassReading.steady ? 'Keep your phone flat and still.' : 'Keep your phone flat.';
+@@ -2072,12 +2082,14 @@
+         // Keep the cancellation/overlap windows in sync with CompassPulse.
+         pulseUntil = performance.now() + 288;
+         guideHold = sample.time + 305;
++        qiblaCheck?.feedback('exact-requests');
+         native.send('alignmentHaptic', { run:compassRun, time:sample.time, checkedBy:sample.checkedBy });
+       } else if (close && !inRange && !androidAlignment.latched()) {
+         androidGuide.reset();
+         playCompassChime(nearNote);
+         pulseUntil = performance.now() + 72;
+         guideHold = sample.time + 180;
++        qiblaCheck?.feedback('near-requests');
+         native.send('compassNear', { run:compassRun, time:sample.time, distance:checkedDistance, checkedBy:sample.checkedBy });
+       } else if ((guideTeeth = androidGuide.check(sample.time, sample.rawHeading, rawDifference,
+         sample.time >= guideHold && !androidAlignment.latched() && rawDifference > alignmentLimit, sample.speed))) {
+@@ -2085,6 +2097,7 @@
+         // so a slow actuator cannot turn it into a continuous buzz.
+         compassAudio.chime(guideTeeth === 2 ? twoTeeth : tooth);
+         pulseUntil = performance.now() + 23;
++        qiblaCheck?.feedback('turn-requests');
+         native.send('compassGuide', { run:compassRun, time:sample.time, distance:rawDifference });
+       }
+       return;
+@@ -2210,6 +2223,8 @@
+   }
+ 
+   function dropAndroidHeading(reason, portrait) {
++    if (reason === 'stale') qiblaCheck?.reason('stale');
++    qiblaCheck?.interruption('reading');
+     androidHeading.pause(reason === 'invalid' ? 160 : 0);
+     stopAndroidCues();
+     compassReading = { reason, portrait };
+@@ -2219,6 +2234,7 @@
+   function readAndroidCompass(sample) {
+     if (sample.run !== compassRun || !qiblaCompassOn || !compassFocused ||
+         document.hidden || $('qiblaPanel').hidden) return;
++    qiblaCheck?.packet(sample);
+     if (sample.status === 'missing') {
+       failCompass('This phone gives no compass heading. Use the bearing below.');
+       return;
+@@ -2227,6 +2243,7 @@
+       const rotationOnly = sample.input === 'rotation' && sample.noContact !== true;
+       androidHeading.unconfirm(sample.input, sample.noContact === true);
+       if (compassReading?.confirmed && !(rotationOnly && compassReading.checkedBy === 'magnetic')) {
++        qiblaCheck?.interruption('confidence');
+         stopAndroidCues();
+         compassReading = { ...compassReading, confirmed:false };
+         renderQibla();
+@@ -2247,14 +2264,77 @@
+       dropAndroidHeading('tilt', portrait);
+     nativeCompassRotation = rotation;
+     const arrival = performance.now();
+-    const reading = androidHeading.read(sample, arrival, magneticField);
+-    if (reading.ignored) return;
++    const reading = androidHeading.read(sample, arrival, magneticField, qiblaCheck?.gates);
++    if (reading.ignored) { qiblaCheck?.reason('ignored'); return; }
++    qiblaCheck?.reason(reading.reason);
+     compassReading = { ...reading, arrival, accuracy, portrait, levelKnown:true };
+     clearTimeout(headingTimer);
+     headingTimer = setTimeout(() => {
+       if (qiblaCompassOn) dropAndroidHeading('stale', portrait);
+     }, androidHeadingTimeout);
+-    renderQibla();
++    renderQibla(true);
++  }
++
++  function showQiblaCheckStatus(message = '') {
++    $('qiblaCheckStatus').textContent = translate(message);
++    $('qiblaCheckStatus').hidden = !message;
++  }
++
++  function resetQiblaCheck() {
++    clearTimeout(qiblaCheckTimer);
++    clearTimeout(qiblaCopyTimer);
++    qiblaCopyAttempt++;
++    qiblaCheck = qiblaCheckResult = null;
++    $('qiblaCheckText').value = '';
++    $('qiblaCheckResult').hidden = true;
++    $('runQiblaCheck').textContent = translate('Run 8-second check');
++    showQiblaCheckStatus();
++  }
++
++  function qiblaCheckEligible() {
++    return qiblaCompassOn && compassFocused && nativeVisible && !document.hidden &&
++      !$('qiblaPanel').hidden && $('qiblaCalibration').open;
++  }
++
++  if (native && window.SalahCompassCheck && $('qiblaCheck')) {
++    $('qiblaCheck').hidden = false;
++    $('qiblaCalibration').addEventListener('toggle', () => {
++      if (!$('qiblaCalibration').open && qiblaCheck) resetQiblaCheck();
++    });
++    $('runQiblaCheck').addEventListener('click', event => {
++      if (!event.isTrusted || !qiblaCheckEligible()) return;
++      if (qiblaCheck) { resetQiblaCheck(); return; }
++      resetQiblaCheck();
++      const run = compassRun;
++      qiblaCheck = SalahCompassCheck.create();
++      if (cfg.qiblaSound) qiblaCheck.feedback('enabled');
++      $('runQiblaCheck').textContent = translate('Cancel check');
++      showQiblaCheckStatus('Checking… Keep the phone flat and still.');
++      qiblaCheckTimer = setTimeout(() => {
++        if (!qiblaCheck || compassRun !== run || !qiblaCheckEligible()) { resetQiblaCheck(); return; }
++        qiblaCheckResult = qiblaCheck.counts();
++        qiblaCheck = null;
++        $('qiblaCheckText').value = SalahCompassCheck.summary(SalahBuild.versionName, qiblaCheckResult);
++        $('qiblaCheckResult').hidden = false;
++        $('runQiblaCheck').textContent = translate('Run 8-second check');
++        showQiblaCheckStatus('Summary ready. Review it, then copy it if you want to share it.');
++      }, 8000);
++    });
++    const manual = 'Could not copy automatically. You can select and copy the summary below.';
++    $('copyQiblaCheck').addEventListener('click', event => {
++      if (!event.isTrusted || !qiblaCheckResult || !qiblaCheckEligible()) return;
++      clearTimeout(qiblaCopyTimer);
++      const attempt = ++qiblaCopyAttempt;
++      native.send('copyQiblaCheck', { attempt, counts:qiblaCheckResult });
++      qiblaCopyTimer = setTimeout(() => {
++        if (attempt === qiblaCopyAttempt && qiblaCheckResult) showQiblaCheckStatus(manual);
++      }, 1200);
++    });
++    native.on('qiblaCheckCopy', result => {
++      if (result.attempt !== qiblaCopyAttempt || !qiblaCheckResult) return;
++      clearTimeout(qiblaCopyTimer);
++      showQiblaCheckStatus(result.copied ? 'Summary copied. Nothing was sent.' : manual);
++    });
+   }
+ 
+   function endCompassReading() {
+@@ -2262,6 +2342,7 @@
+     clearTimeout(calibrationTimer);
+     calibrationTimer = calibrationSince = null;
+     if (native) {
++      if ($('qiblaCheck')) resetQiblaCheck();
+       $('qiblaCalibration').open = false;
+       $('qiblaCalibration').hidden = true;
+     }
+diff --git a/web/build-info.js b/web/build-info.js
+index 3d272b1..63fd6c7 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.15","versionCode":34,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.16","versionCode":35,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass-check.js b/web/compass-check.js
+new file mode 100644
+index 0000000..88dcbf7
+--- /dev/null
++++ b/web/compass-check.js
+@@ -0,0 +1,112 @@
++(function(root) {
++  'use strict';
++
++  // These fixed counters are the whole report. Native code validates the same
++  // shape before it can reach the clipboard. Nothing is written to storage.
++  const groups = [
++    ['Frames', 'heading ignored invalid jump expired tilt missing rotation-advice magnetic-advice'],
++    ['Cadence', 'head-0-55ms head-56-120ms head-121-180ms head-over-180ms raw-new raw-0-90ms raw-91-220ms raw-over-220ms'],
++    ['Posture', 'flat tilted-20-26 tilted-over-26 landscape level-missing moving'],
++    ['Rotation', 'q2-3 q1 q0 q-1 q-unknown accuracy-0-10 accuracy-wide accuracy-missing eligible confirmed'],
++    ['Magnetometer', 'q2-3 q1 q0 q-1 q-unknown independent pair-missing field-outside agree disagree witnesses-max confirmed'],
++    ['Dial', 'correction-ready correction-pending correction-unavailable live pointer-within-2 raw-within-2 center-within-2 both-within-2 pointer-only-within-2 steady green'],
++    ['Changes', 'green-entered lost-reading lost-confidence lost-stillness lost-range lost-other'],
++    ['Feedback', 'enabled turn-requests near-requests exact-requests']
++  ].map(([title, fields]) => [title, fields.split(' ')]);
++
++  function create() {
++    const bins = groups.map(([,fields])=>Object.fromEntries(fields.map(x=>[x,0])));
++    let headingAt = null, rawAt = null, wasGreen = false;
++    function put(group, field, when) {
++      if ((arguments.length === 2 || when === true) && Object.hasOwn(bins[group], field)) bins[group][field] = Math.min(1000,bins[group][field] + 1);
++    }
++    function quality(q) {
++      return q === 3 || q === 2 ? 'q2-3' : q === 1 ? 'q1' : q === 0 ? 'q0' : q === -1 ? 'q-1' : 'q-unknown';
++    }
++    function packet(sample) {
++      if (sample.status === 'missing' || sample.status === 'invalid') put(0,sample.status);
++      else if (sample.status === 'quality') put(0, sample.input === 'magnetic' ? 'magnetic-advice' : 'rotation-advice');
++      if (sample.status !== 'heading') return;
++      put(0,'heading');
++      if (Number.isFinite(sample.time) && (headingAt === null || sample.time > headingAt)) {
++        if (headingAt !== null) {
++          const gap = sample.time-headingAt;
++          put(1,gap <= 55 ? 'head-0-55ms' : gap <= 120 ? 'head-56-120ms' : gap <= 180 ? 'head-121-180ms' : 'head-over-180ms');
++        }
++        headingAt = sample.time;
++      }
++      if (Number.isFinite(sample.fieldTime) && (rawAt === null || sample.fieldTime > rawAt)) {
++        put(1,'raw-new');
++        if (rawAt !== null) {
++          const gap = sample.fieldTime-rawAt;
++          put(1,gap <= 90 ? 'raw-0-90ms' : gap <= 220 ? 'raw-91-220ms' : 'raw-over-220ms');
++        }
++        rawAt = sample.fieldTime;
++      }
++      put(2, sample.portrait === false ? 'landscape' : !Number.isFinite(sample.level) ? 'level-missing' :
++        sample.level >= Math.cos(20*Math.PI/180) ? 'flat' :
++        sample.level >= Math.cos(26*Math.PI/180) ? 'tilted-20-26' : 'tilted-over-26');
++      put(3,quality(sample.quality));
++      put(3,!Number.isFinite(sample.accuracy) || sample.accuracy <= 0 ? 'accuracy-missing' :
++        sample.accuracy <= 10.02 ? 'accuracy-0-10' : 'accuracy-wide');
++      put(4,quality(sample.magneticQuality));
++      put(4,'independent',sample.separateReference === true);
++    }
++
++    function gates(flags) {
++      put(2,'moving',flags.moving);
++      put(3,'eligible',flags.fine);
++      put(3,'confirmed',flags.checkedBy === 'reported');
++      put(4,'pair-missing',flags.pairMissing);
++      put(4,'field-outside',flags.fieldOutside);
++      put(4,'agree',flags.agree);
++      put(4,'disagree',flags.disagree);
++      put(4,'confirmed',flags.checkedBy === 'magnetic');
++      bins[4]['witnesses-max'] = Math.min(1000,Math.max(bins[4]['witnesses-max'],flags.witnesses));
++    }
++
++    function picture(data) {
++      put(5,'correction-' + data.correction);
++      put(5,'live',data.live);
++      put(5,'pointer-within-2',data.pointerWithin);
++      put(5,'raw-within-2',data.rawWithin);
++      put(5,'center-within-2',data.centerWithin);
++      put(5,'both-within-2',data.pointerWithin && data.centerWithin);
++      put(5,'pointer-only-within-2',data.pointerWithin && !data.centerWithin);
++      put(5,'steady',data.steady);
++      put(5,'green',data.green);
++      if (data.green) {
++        if (!wasGreen) put(6,'green-entered');
++        wasGreen = true;
++      } else {
++        interruption(!data.live ? 'reading' : !data.confirmed ? 'confidence' :
++          !data.steady || data.moving ? 'stillness' : !data.pointerWithin || !data.centerWithin ? 'range' : 'other');
++      }
++    }
++
++    function interruption(kind) {
++      if (!wasGreen) return;
++      put(6,'lost-' + kind);
++      wasGreen = false;
++    }
++
++    return {
++      packet, gates, picture, interruption,
++      reason(kind) {
++        if (kind === 'stale') put(0,'expired');
++        else if (kind === 'ignored' || kind === 'jump' || kind === 'tilt' || kind === 'invalid') put(0,kind);
++      },
++      feedback(kind) { put(7,kind); },
++      counts:()=>groups.map(([,fields],i)=>fields.map(field=>bins[i][field]))
++    };
++  }
++
++  function summary(version, counts) {
++    return ['Salah Qibla check v1 | Android ' + version + ' | 8 seconds',
++      ...groups.map(([title,fields],i)=>title+': '+fields.map((x,j)=>x+'='+counts[i][j]).join(' '))].join('\n');
++  }
++
++  const api = { create, summary };
++  if (typeof module === 'object' && module.exports) module.exports = api;
++  else root.SalahCompassCheck = api;
++})(globalThis);
+diff --git a/web/compass.js b/web/compass.js
+index 68d96ec..73f49ed 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -252,7 +252,7 @@
+       return turn;
+     }
+ 
+-    function read(sample, arrival, field) {
++    function read(sample, arrival, field, inspect) {
+       const { time, receivedAt, heading, level, portrait, accuracy, quality, weakMagnetic,
+         fieldAge, fieldTime, fieldMicrotesla, fieldDip, magneticHeading, magneticQuality, separateReference } = sample;
+       if (!Number.isFinite(time) || !Number.isFinite(receivedAt) || !Number.isFinite(arrival) ||
+@@ -390,9 +390,18 @@
+           arrival - magneticSignal.arrival >= 505 && paired ? 'magnetic' : null;
+       const alignmentHint = checkedBy ? '' : fieldDoubt || (disagreement !== null && disagreement > 6.8)
+         ? 'disagreement' : eligibleRaw ? 'checking' : 'uncertain';
+-      if (!visible) return { heading:null, reason:'checking', steady:false, confirmed:false };
++      if (inspect) inspect({
++        fine, moving, checkedBy,
++        pairMissing: separateReference === true && (!freshStamp || magneticNow === null),
++        fieldOutside: Number.isFinite(field?.strength) && Number.isFinite(field?.dip) &&
++          Number.isFinite(fieldMicrotesla) && Number.isFinite(fieldDip) && !expectedField,
++        agree: plausiblePair,
++        disagree: disagreement !== null && disagreement > 6.8,
++        witnesses: magneticSignal?.count ?? 0
++      });
++      if (!visible) return { heading:null, reason:'checking', steady:false, confirmed:false, flatForAlignment:flat };
+ 
+-      return { heading:shown, center, rawHeading:heading, steady, moving,
++      return { heading:shown, center, rawHeading:heading, steady, moving, flatForAlignment:flat,
+         speed:yaw ?? turnRate, reason:'', confirmed:checkedBy !== null, checkedBy, alignmentHint, time };
+     }
+ 
+diff --git a/web/index.html b/web/index.html
+index 2e063b9..d17947a 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -144,6 +144,17 @@
+         <li><strong>Make a figure eight</strong><span>Move the phone slowly through a sideways figure eight a few times.</span></li>
+         <li><strong>Then hold it flat</strong><span>Face the screen upwards and hold still until the heading returns.</span></li>
+       </ol>
++      <section class="qibla-check" id="qiblaCheck" aria-labelledby="qiblaCheckTitle" hidden>
++        <h3 id="qiblaCheckTitle">Compass check</h3>
++        <p>Hold your phone flat and still for 8 seconds. This makes a summary with no location or motion recording. Nothing is sent.</p>
++        <button class="secondary-button" id="runQiblaCheck" type="button">Run 8-second check</button>
++        <p id="qiblaCheckStatus" role="status" aria-live="polite" hidden></p>
++        <div id="qiblaCheckResult" hidden>
++          <label class="block-label" for="qiblaCheckText">Compass check summary</label>
++          <textarea id="qiblaCheckText" rows="5" readonly dir="ltr" data-localised></textarea>
++          <button class="secondary-button" id="copyQiblaCheck" type="button">Copy summary</button>
++        </div>
++      </section>
+     </details>
+     <p class="compass-precision" id="qiblaPrecisionRow" hidden>Compass accuracy <strong id="qiblaPrecision">—</strong></p>
+     <button class="primary-button" id="startCompass" type="button">Start compass</button>
+@@ -558,7 +569,7 @@
+   </div>
+   <div class="occasion-dialog-body remembrance-list" id="remembranceList"></div>
+ </dialog>
+-<script src="./locales.js"></script><script src="./region.js"></script><script src="./solar.js"></script><script src="./providers.js"></script><script src="./timetable.js"></script><script src="./hijri.js"></script><script src="./audio.js"></script><script src="./compass.js"></script><script src="./alerts.js"></script><script src="./platform.js"></script>
++<script src="./locales.js"></script><script src="./region.js"></script><script src="./solar.js"></script><script src="./providers.js"></script><script src="./timetable.js"></script><script src="./hijri.js"></script><script src="./audio.js"></script><script src="./compass.js"></script><script src="./compass-check.js"></script><script src="./alerts.js"></script><script src="./platform.js"></script>
+ <script src="./al-mulk.js"></script><script src="./learn-text.js"></script><script src="./learn-topics.js"></script><script src="./learn-evidence.js"></script><script src="./learn.js"></script><script src="./remembrance.js"></script><script src="./build-info.js"></script><script src="./updates.js"></script><script src="./android-updates.js"></script><script src="./app.js"></script>
+ </body>
+ </html>
+diff --git a/web/locales.js b/web/locales.js
+index ed57c7f..fcae211 100644
+--- a/web/locales.js
++++ b/web/locales.js
+@@ -69,6 +69,17 @@ Colour preset|الألوان
+ Compare missing-angle methods|مقارنة طرق التقدير عند غياب الزاوية
+ Compare prayer times|مقارنة مواقيت الصلاة
+ Compass accuracy|دقة البوصلة
++Compass check|فحص البوصلة
++Hold your phone flat and still for 8 seconds. This makes a summary with no location or motion recording. Nothing is sent.|ضع هاتفك بشكل أفقي وثبّته لمدة ٨ ثوانٍ. يعرض هذا الفحص ملخصًا دون تسجيل موقعك أو حركة الهاتف. لا يُرسل أي شيء.
++Run 8-second check|ابدأ فحصًا لمدة ٨ ثوانٍ
++Cancel check|ألغِ الفحص
++Checking… Keep the phone flat and still.|جارٍ الفحص… أبقِ الهاتف أفقيًا وثابتًا.
++Compass check summary|ملخص فحص البوصلة
++Summary ready. Review it, then copy it if you want to share it.|الملخص جاهز. راجعه ثم انسخه إذا أردت مشاركته.
++Copy summary|انسخ الملخص
++Summary copied. Nothing was sent.|نُسخ الملخص. لم يُرسل أي شيء.
++Could not copy automatically. You can select and copy the summary below.|تعذّر النسخ تلقائيًا. يمكنك تحديد الملخص أدناه ونسخه.
++Hold your phone flatter, with the screen facing up.|اجعل الهاتف أقرب إلى الوضع الأفقي مع توجيه الشاشة إلى أعلى.
+ Copy Safari link|نسخ رابط سفاري
+ Crescent|الهلال
+ Crossings only|أوقات بلوغ الزاوية فقط
+diff --git a/web/styles.css b/web/styles.css
+index 02f81dd..aa2a096 100644
+--- a/web/styles.css
++++ b/web/styles.css
+@@ -394,6 +394,14 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
+   }
+ }
+ @keyframes qibla-calibration-eight { from { offset-distance: 0%; } to { offset-distance: 100%; } }
++.qibla-check { border-top: 1px solid var(--qibla-line); margin-block-start: 12px; padding-block-start: 10px; text-align: start; }
++.qibla-check h3 { color: var(--ink); font-size: 13px; margin: 0 0 5px; }
++.qibla-check p, .qibla-check label { font-size: 12px; color: var(--muted); line-height: 1.5; margin-block: 5px 9px; }
++.qibla-check textarea {
++  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; resize: vertical;
++  padding: 7px; margin-block-end: 6px; border: 1px solid var(--qibla-line);
++  border-radius: 8px; color: var(--ink); background: var(--raised); font-size: 12px;
++}
+ .compass-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
+ .compass-stats > div {
+   min-width: 0; padding: 9px 6px; text-align: center; background: var(--qibla-edge);
+diff --git a/web/tests/test-android-compass-check.cjs b/web/tests/test-android-compass-check.cjs
+new file mode 100644
+index 0000000..c22dfcb
+--- /dev/null
++++ b/web/tests/test-android-compass-check.cjs
+@@ -0,0 +1,154 @@
++'use strict';
++const test = require('node:test'), a = require('node:assert/strict'), path = require('node:path');
++const next = path.resolve(process.argv[2] || path.join(__dirname,'..'));
++const base = process.argv[3] ? path.resolve(process.argv[3]) : null;
++const {create,summary} = require(path.join(next,'compass-check.js'));
++const {createAndroidHeadingGate,createAlignmentIndicator} = require(path.join(next,'compass.js'));
++const stableField={strength:49,dip:67};
++const normalize = x => (x+3600)%360;
++
++function record(overrides, duration=2300) {
++  const gate=createAndroidHeadingGate(), check=create(), indicator=createAlignmentIndicator(2);
++  let output, at=58_000, t=0, green=false;
++  for (let i=0;t<=duration;i++,t+=72) {
++    const now=at+t, rawIndex=Math.floor(t/149), rawAge=t-rawIndex*149;
++    const sample={
++      status:'heading',heading:118+Math.sin(i)*.3, time:now, receivedAt:now+2,
++      portrait:true,level:1,accuracy:30,quality:1,magneticQuality:3,
++      separateReference:true, weakMagnetic:false,
++      fieldAge:rawAge,fieldTime:now-rawAge,fieldMicrotesla:49,fieldDip:67,magneticHeading:118,
++      ...overrides
++    };
++    gate.recordRotation(0,now-1);
++    check.packet(sample);
++    const value=gate.read(sample,now+2,stableField,check.gates);
++    check.reason(value.ignored ? 'ignored' : value.reason);
++    const distance=Math.max(Math.abs((value.center??999)-118.6),Math.abs((value.heading??999)-118.6));
++    const reached=indicator.check(now,distance,value.confirmed,value.steady,value.moving);
++    green ||= reached;
++    check.picture({correction:'ready',live:Number.isFinite(value.heading),pointerWithin:distance<2,
++      rawWithin:Number.isFinite(value.rawHeading)&&Math.abs(value.rawHeading-118.6)<2,
++      centerWithin:distance<2, confirmed:value.confirmed, steady:value.steady, moving:value.moving, green:reached});
++    output=value;
++  }
++  return { output,green,s:summary('1.6.16',check.counts()),counts:check.counts() };
++}
++
++test('20-to-26 degree tilt keeps the pointer usable, but both confidence routes unqualified',()=>{
++  const {output,green,s}=record({level:.921,quality:3,accuracy:3});
++  a(Number.isFinite(output.heading));
++  a.equal(output.flatForAlignment,false);
++  a(!output.confirmed && !green);
++  a.match(s,/tilted-20-26=32 tilted-over-26=0/);
++  a.match(s,/accuracy-0-10=32 accuracy-wide=0 accuracy-missing=0 eligible=0 confirmed=0/);
++});
++
++test('fixed low field and no fifth estimate are readable but cannot qualify either confidence route',()=>{
++  const {output,green,s}=record({accuracy:null,magneticQuality:1,weakMagnetic:true});
++  a(Number.isFinite(output.heading));
++  a(output.flatForAlignment && !output.confirmed && !green);
++  a.match(s,/Rotation: q2-3=0 q1=32 q0=0 q-1=0 q-unknown=0 accuracy-0-10=0 accuracy-wide=0 accuracy-missing=32 eligible=0/);
++  a.match(s,/Magnetometer: q2-3=0 q1=32 q0=0 q-1=0 q-unknown=0 independent=32/);
++  a.match(s,/witnesses-max=0 confirmed=0/);
++});
++
++test('unknown numeric accuracy with clean independent field stays eligible via witnessed magnetic fallback',()=>{
++  const {output,green,s}=record({accuracy:null});
++  a.equal(output.checkedBy,'magnetic');
++  a(green);
++  a.match(s,/head-0-55ms=0 head-56-120ms=31 head-121-180ms=0 head-over-180ms=0 raw-new=15/);
++  a.match(s,/witnesses-max=[1-9][0-9]* confirmed=[1-9][0-9]*/);
++  a.match(s,/pointer-within-2=[1-9][0-9]* raw-within-2=[1-9][0-9]* center-within-2=[1-9][0-9]* both-within-2=[1-9][0-9]* pointer-only-within-2=0 steady=[1-9][0-9]* green=[1-9][0-9]*/);
++});
++
++test('no fifth estimate and a geomagnetic-only orientation cannot borrow the raw field as independent',()=>{
++  const {output,green,s}=record({accuracy:null,separateReference:false});
++  a(Number.isFinite(output.heading));
++  a(!output.confirmed && !green);
++  a.match(s,/independent=0/);
++  a.match(s,/witnesses-max=0 confirmed=0/);
++});
++
++test('a report only retains bounded counters, not input values, coordinates, timing, or labels',()=>{
++  const check=create();
++  const raw={status:'heading',time:98765.4321,heading:234.56789,accuracy:6.54321,portrait:true,
++    level:0.99999,quality:-1,fieldTime:98764.333,magneticQuality:0,
++    fieldDip:68.74321,fieldMicrotesla:47.83214,lat:54.9966,lng:-7.3086,deviceId:'NoTransfer123456'};
++  for(let i=0;i<1234;i++)check.packet(raw);
++  const data=check.counts(), text=summary('1.6.16',data);
++  a.deepEqual(data.map(row=>row.length),[9,8,6,10,12,11,6,4]);
++  a(data.every(row=>row.every(i=>Number.isInteger(i)&&i>=0&&i<=1000)));
++  a.equal(data[0][0],1000);
++  for(const v of ['98765.4321','234.56789','98764.333','54.9966','-7.3086','NoTransfer123456','68.74321','6.54321'])a(!text.includes(v),v);
++  a.equal(text.split('\n').length,9);
++  a.match(text,/head-0-55ms=0.*raw-new=1/);
++});
++
++if (base) test('diagnostic inspection and tilt messaging do not alter the signed 1.6.15 alignment algorithm',()=>{
++  const {createAndroidHeadingGate:oldGate} = require(path.join(base,'compass.js'));
++  for(const over of [{},{accuracy:3,quality:3},{accuracy:null,magneticQuality:1},{level:.91},{magneticHeading:130},{separateReference:false}]){
++    const old=oldGate(),n=createAndroidHeadingGate(),check=create();
++    let t=41000;
++    for(let i=0;i<180;i++){
++      t+=[38,86,112,51][i%4];
++      const magAt=t-(i%3)*65;
++      const rotating=i>82&&i<112, delta=rotating ? (i-82)*2 : i>=112 ? 60 : 0;
++      const heading=normalize(359+Math.sin(i*.3)*.8+delta);
++      const sample={time:t,receivedAt:t+3,heading,rotation:0,portrait:true,level:1,accuracy:22,quality:1,
++        weakMagnetic:false,magneticQuality:3,fieldAge:t-magAt,fieldTime:magAt,fieldMicrotesla:49,fieldDip:67,
++        magneticHeading:normalize(359+delta),separateReference:true,...over};
++      old.recordRotation(rotating ? -24 : 0,t-1); n.recordRotation(rotating ? -24 : 0,t-1);
++      const {flatForAlignment,...observed}=n.read(sample,t+6,stableField,check.gates);
++      a.deepEqual(observed,old.read(sample,t+6,stableField));
++    }
++  }
++});
++
++
++test('known trustworthy 0.1, 0.2, 0.6 and 1.2 degree offsets all turn green; 2.1 does not',()=>{
++  for(const distance of [.1,.2,.6,1.2,2.1]){
++    const gate=createAndroidHeadingGate(), indicator=createAlignmentIndicator(2);
++    const angle=116+distance, target=116;
++    let green=null;
++    for(let t=30;t<=1750;t+=30){
++      const time=36000+t;
++      gate.recordRotation(0,time-1);
++      const row=gate.read({time,receivedAt:time+3,heading:angle,portrait:true,level:1,quality:3,accuracy:4,
++        fieldAge:5,fieldTime:time-5,fieldMicrotesla:49,fieldDip:67,magneticHeading:angle,magneticQuality:3,
++        separateReference:true,weakMagnetic:false},time+7,stableField);
++      const off=Math.max(Math.abs((row.heading??0)-target),Math.abs((row.center??0)-target));
++      if(indicator.check(time,off,row.confirmed,row.steady,row.moving) && green===null)green=t;
++    }
++    if(distance<2)a(green!==null&&green<=800,{distance,green});
++    else a.equal(green,null);
++  }
++});
++
++test('the summary separates raw, displayed and centered confidence without exposing any angles',()=>{
++  const check=create();
++  check.picture({correction:'ready',live:true,pointerWithin:true,rawWithin:true,centerWithin:false});
++  check.picture({correction:'ready',live:true,pointerWithin:true,rawWithin:false,centerWithin:true,steady:true,green:true});
++  const s=summary('1.6.16',check.counts());
++  a.match(s,/pointer-within-2=2 raw-within-2=1 center-within-2=1 both-within-2=1 pointer-only-within-2=1 steady=1 green=1/);
++});
++
++
++test('amber-to-green-to-amber still distinguishes lost confidence from a turn inside the displayed band',()=>{
++  const check=create();
++  const reached={correction:'ready',live:true,confirmed:true,pointerWithin:true,rawWithin:true,centerWithin:true,
++    steady:true,moving:false,green:true};
++  check.picture({...reached,confirmed:false,green:false});
++  check.picture(reached);check.picture(reached);
++  check.picture({...reached,confirmed:false,green:false});
++  check.picture({...reached,confirmed:false,green:false});
++  check.picture(reached);
++  check.picture({...reached,moving:true,steady:false,green:false});
++  check.picture(reached);
++  check.interruption('reading');
++  check.interruption('reading');
++  check.picture(reached);
++  check.picture({...reached,centerWithin:false,green:false});
++  const s=summary('1.6.16',check.counts());
++  a.match(s,/Changes: green-entered=4 lost-reading=1 lost-confidence=1 lost-stillness=1 lost-range=1 lost-other=0/);
++  a.match(s,/pointer-only-within-2=1/);
++});
