@@ -1,6 +1,6 @@
 # Android widgets and Qibla feedback
 
-These are source changes for the separate Salah Android project, not an APK update. The published app and its update feed are unchanged.
+These are source patches for the separate Salah Android project. The signed Android 1.6.9 APK includes them; [download it directly](../updates/Salah-Android-1.6.9.apk). The shared website update feed is unchanged.
 
 ![Five widgets before and after, with Arabic layouts](Salah-Android-widgets.png)
 
