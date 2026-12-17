@@ -783,3 +783,36 @@ index 0000000..6d08774
 + assert(audible>=85&&audible<=100);
 + for(let i=101;i<=130;i++)assert.equal(pulse.check(i*33,(340+100*12)%360,60,true,0),0);
 +});
+diff --git a/web/tests/test-android-compass-stability.cjs b/web/tests/test-android-compass-stability.cjs
+index eea7362..1642fa5 100644
+--- a/web/tests/test-android-compass-stability.cjs
++++ b/web/tests/test-android-compass-stability.cjs
+@@ -13,7 +13,8 @@ function sensor() {
+     time+=duration;
+     if(yaw!==null)gate.recordRotation(-yaw,time-1);
+     return gate.read({ time,receivedAt:time+2,heading:norm(heading),portrait:true,level:1,accuracy:4,
+-      quality:3,magneticQuality:3,separateReference:true,weakMagnetic:false,fieldAge:1,fieldTime:time-1,
++      // Native fieldTime and fieldAge describe the same independently timed sensor event.
++      quality:3,magneticQuality:3,separateReference:true,weakMagnetic:false,fieldAge:1,fieldTime:time-(flags.fieldAge ?? 1),
+       fieldMicrotesla:49,fieldDip:67,magneticHeading:norm(heading),...flags},time+lag,wmm);
+   };
+   const glow=(target,row)=>mark.check(row.time, Number.isFinite(row.heading)&&Number.isFinite(row.center)
+@@ -46,13 +47,14 @@ test('Samsung-like LOW / unknown / broad numerical estimate earns green only fro
+     }
+     a(out.slice(35).every(x=>x.ind),JSON.stringify(out.slice(30,40)));
+     a(out.slice(35).every(x=>x.row.checkedBy==='magnetic'&&Math.abs(signedTurn(x.row.heading,117))<.54));
+-    // One raw value is chance; the candidate never trusts an old reference.
+-    const stale=f.next(117,{...flags,fieldAge:910,magneticHeading:117});
+-    a(!stale.confirmed);a(!f.glow(116,stale));
++    // A late report can overlap recent good data, but cannot refresh confidence.
++    const stale=f.many(10,117,{...flags,fieldAge:910,magneticHeading:117});
++    const last=stale.at(-1);
++    a(!last.confirmed);a(!f.glow(116,last));
+   }
+ });
+ test('wide or missing accuracy without a credible separate and local magnetic check stays amber',()=>{
+-  for(const extras of [{magneticHeading:null},{magneticHeading:135},{fieldAge:105},{fieldMicrotesla:77},
++  for(const extras of [{magneticHeading:null},{magneticHeading:135},{fieldAge:225},{fieldMicrotesla:77},
+       {fieldDip:35},{separateReference:false},{magneticQuality:0},{magneticQuality:1},{quality:-1},
+       {quality:0,magneticQuality:null}]){
+     const f=sensor();
