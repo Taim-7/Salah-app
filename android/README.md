@@ -5,7 +5,7 @@ These are source changes for the separate Salah Android project, not an APK upda
 ![Five widgets before and after, with Arabic layouts](Salah-Android-widgets.png)
 
 - **Widgets:** The timetable uses a two-row grid when there is room and a list when narrow. The dashboard, current and next prayer, countdown and remembrance widgets also adapt to their size. The previews above use sample times, not a live schedule.
-- **Qibla:** The two alignment notes now have matching short and long pulses. Hold the phone flat and steady within 2°. Brief wobbles do not start the cue again. Turning off compass feedback stops both the sound and vibration. Android touch settings still apply.
+- **Qibla:** The two alignment notes now have matching short and long pulses. Hold the phone flat and steady within 2°. Brief wobbles do not start the cue again. Turning off compass feedback stops both the sound and vibration. Compass audio follows your phone’s media volume, not the prayer sound slider. Android touch vibration settings still apply.
 
 ## Apply the changes
 

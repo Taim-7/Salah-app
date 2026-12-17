@@ -18,7 +18,7 @@ assert(app.includes("native.on('compass', readAndroidCompass)"));
 
 function fixture() {
   // Exercise the real native bridge, heading filter, turn calculation and UI event handlers.
-  const events = [], tones = [], nodes = new Map();
+  const events = [], tones = [], audioEvents = [], nodes = new Map();
   let now = 1000;
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, {
@@ -34,7 +34,12 @@ function fixture() {
   const env = vm.createContext({
     window, $:get, document:{hidden:false, addEventListener(){}}, performance:{now:()=>now},
     setTimeout(){}, clearTimeout(){}, cfg:{qiblaSound:true}, store(){},
-    audio:{chime:n => { tones.push(JSON.parse(JSON.stringify(n))); return true; }, unlock:async()=>true},
+    audio:{chime(){assert.fail('Native compass must not use prayer audio');}},
+    SalahAudio:{create(level){
+      assert.equal(level,100);
+      return {chime:n => { tones.push(JSON.parse(JSON.stringify(n))); return true; },
+        unlock:async()=>true, stop:()=>audioEvents.push('stop')};
+    }},
     isArabic:false, translate:x=>x, displayLocation:()=>'', uiLocale:'en-GB',
     currentPlace:{lat:52,lng:-1,location:'Fixture'}, norm360:n=>(n%360+360)%360
   });
@@ -65,7 +70,7 @@ function fixture() {
     }
     for (const c of chimes) assert.deepEqual(c,[[740,0,.13,.08],[990,.14,.24,.10]]);
   };
-  return {...api, push, check, events, tones, env, get};
+  return {...api, push, check, events, tones, audioEvents, env, get};
 }
 
 test('green threshold is still two degrees and needs three steady samples', () => {
@@ -107,6 +112,7 @@ test('changing the feedback setting stops haptics and suppresses sound with no r
   const f=fixture(); const toggle=f.get('qiblaChime');
   toggle.checked=false; toggle.change();
   assert.equal(f.events.at(-1).type,'cancelCompassPulse');
+  assert.deepEqual(f.audioEvents,['stop']);
   f.push(12,15); f.push(6,10); f.push(0,15); f.check(0); assert.deepEqual(f.tones,[]);
   toggle.checked=true; toggle.change(); f.push(0,30); f.check(0);
   f.push(8,20); f.push(0,20); f.check(1);
@@ -116,6 +122,7 @@ test('unusable reading during the cue cancels it and stop rejects old samples', 
   const f=fixture(); f.push(0,3); f.check(1);
   f.push(0,1,{portrait:false}); assert.equal(f.events.at(-1).type,'cancelCompassPulse');
   f.stopCompass(); assert.equal(f.events.at(-1).type,'stopCompass');
+  assert.deepEqual(f.audioEvents,['stop']);
   f.push(6,20); f.push(0,20); f.check(1);
 });
 
