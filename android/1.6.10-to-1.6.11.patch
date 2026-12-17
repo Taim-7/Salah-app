@@ -1,0 +1,1317 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 66624d3..7394fd4 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,5 +1,6 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+     <uses-permission android:name="android.permission.INTERNET" />
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+@@ -65,6 +66,7 @@
+             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_dashboard_info" />
+         </receiver>
++        <receiver android:name=".SalahUpdateReceiver" android:exported="false" />
+         <receiver android:name=".SalahReceiver" android:exported="false">
+             <intent-filter>
+                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+diff --git a/app/src/main/java/app/salah/prayer/AndroidAppUpdater.java b/app/src/main/java/app/salah/prayer/AndroidAppUpdater.java
+new file mode 100644
+index 0000000..f17c42f
+--- /dev/null
++++ b/app/src/main/java/app/salah/prayer/AndroidAppUpdater.java
+@@ -0,0 +1,338 @@
++package app.salah.prayer;
++
++import android.app.PendingIntent;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageInstaller;
++import android.content.pm.PackageManager;
++import android.content.pm.Signature;
++import android.net.Uri;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemClock;
++import android.provider.Settings;
++import org.json.JSONObject;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.io.OutputStream;
++import java.util.UUID;
++import java.util.concurrent.ExecutorService;
++import java.util.concurrent.Executors;
++
++/** The old web feed is deliberately not part of the Android upgrade path. */
++final class AndroidAppUpdater {
++    interface Host {
++        boolean canShowUpdateWindow();
++        boolean showUpdateWindow(Intent intent);
++        void showUpdateState(JSONObject state);
++    }
++
++    private static final String ACTION = AndroidUpdateRelease.APP + ".UPDATE_RESULT";
++    private static final String PREFS = "android-app-update";
++    private static AndroidAppUpdater instance;
++    private final Context app;
++    private final SharedPreferences prefs;
++    private final PackageManager pm;
++    private final File apk;
++    private final Handler ui = new Handler(Looper.getMainLooper());
++    private final ExecutorService worker = Executors.newSingleThreadExecutor();
++    private Host host;
++    private String phase = "idle";
++    private volatile int session = -1;
++    private volatile String nonce = "";
++    private AndroidUpdateRelease release;
++    private Intent confirmation;
++    private int progress;
++
++    static synchronized AndroidAppUpdater get(Context context) {
++        if (instance == null) instance = new AndroidAppUpdater(context.getApplicationContext());
++        return instance;
++    }
++
++    private AndroidAppUpdater(Context context) {
++        app = context;
++        pm = context.getPackageManager();
++        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
++        apk = new File(context.getCacheDir(), "salah-verified-update.apk");
++        session = prefs.getInt("session", -1);
++        nonce = prefs.getString("nonce", "");
++        if (prefs.getBoolean("working", false)) phase = "interrupted";
++        if (prefs.getInt("targetCode", Integer.MAX_VALUE) <= BuildConfig.VERSION_CODE) {
++            clear();
++            phase = "idle";  // Android has already replaced the old app.
++        } else if (session < 0) {
++            // A cancelled process cannot leave an unverified file reusable.
++            discardFile();
++        }
++    }
++
++    void attach(Host watcher) { host = watcher; emit(); }
++    void detach(Host watcher) { if (host == watcher) host = null; }
++    private boolean foreground() { return host != null && host.canShowUpdateWindow(); }
++
++    void resumed() {
++        if ((phase.equals("permission") || phase.equals("permissionManual")) && canInstall()) state("ready");
++        else if (phase.equals("installing")) {
++            // Some OEM installers return without a final broadcast. Do not wedge the button.
++            final int active = session;
++            ui.postDelayed(() -> {
++                if (session == active && phase.equals("installing") && foreground() && missingSession()) {
++                    clear();
++                    state("interrupted");
++                }
++            }, 1800);
++        }
++        emit();
++    }
++
++    private boolean missingSession() {
++        try { return session < 0 || pm.getPackageInstaller().getSessionInfo(session) == null; }
++        catch (RuntimeException unavailable) { return true; }
++    }
++
++    void check() {
++        if (!foreground() || busy()) { emit(); return; }
++        clear();
++        state("checking");
++        worker.execute(() -> {
++            try {
++                AndroidUpdateRelease found = AndroidUpdateRelease.fetch();
++                ui.post(() -> {
++                    release = found;
++                    if (found.code() > BuildConfig.VERSION_CODE) state("available");
++                    else if (found.code() < BuildConfig.VERSION_CODE) state("ahead");
++                    else if (BuildConfig.VERSION_NAME.equals(found.version())) state("latest");
++                    else state("invalid");
++                });
++            } catch (AndroidUpdateRelease.Unpublished missing) {
++                ui.post(() -> state("unpublished"));
++            } catch (AndroidUpdateRelease.Invalid invalid) {
++                ui.post(() -> state("invalid"));
++            } catch (IOException | RuntimeException noNetwork) {
++                ui.post(() -> state("network"));
++            }
++        });
++    }
++
++    private boolean busy() {
++        return phase.equals("checking") || phase.equals("downloading") || phase.equals("verifying")
++                || phase.equals("starting") || phase.equals("confirm") || phase.equals("installing");
++    }
++
++    void action() {
++        if (!foreground()) { emit(); return; }
++        switch (phase) {
++            case "available", "downloadFailed" -> download();
++            case "ready", "cancelled", "installFailed" -> prepareInstall();
++            case "permission" -> {
++                if (canInstall()) { state("ready"); return; }
++                Intent settings = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
++                        Uri.parse("package:" + AndroidUpdateRelease.APP));
++                if (!host.showUpdateWindow(settings)) state("permissionManual");
++            }
++            case "permissionManual" -> { if (canInstall()) state("ready"); else state("permission"); }
++            case "confirm" -> openInstaller();
++            default -> emit();
++        }
++    }
++
++    private void download() {
++        AndroidUpdateRelease wanted = release;
++        if (wanted == null || wanted.code() <= BuildConfig.VERSION_CODE) { state("interrupted"); return; }
++        discardFile();
++        prefs.edit().putBoolean("working", true).putInt("targetCode", wanted.code()).apply();
++        progress = 0;
++        state("downloading");
++        worker.execute(() -> {
++            try {
++                wanted.download(apk, percent -> ui.post(() -> {
++                    if (phase.equals("downloading")) { progress = percent; emit(); }
++                }));
++                ui.post(() -> state("verifying"));
++                verifyArchive(wanted);
++                ui.post(() -> {
++                    if (!canInstall()) state("permission");
++                    else if (foreground()) prepareInstall();
++                    else state("ready");
++                });
++            } catch (AndroidUpdateRelease.Invalid invalid) {
++                discardFile();
++                ui.post(() -> { stopWorking(); state("invalid"); });
++            } catch (IOException | RuntimeException interrupted) {
++                discardFile();
++                ui.post(() -> { stopWorking(); state("downloadFailed"); });
++            }
++        });
++    }
++
++    private boolean canInstall() {
++        try { return pm.canRequestPackageInstalls(); }
++        catch (RuntimeException unavailable) { return false; }
++    }
++
++    @SuppressWarnings("deprecation")
++    private void verifyArchive(AndroidUpdateRelease wanted) throws AndroidUpdateRelease.Invalid {
++        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
++        try {
++            PackageInfo archive = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
++            PackageInfo installed = pm.getPackageInfo(app.getPackageName(), flags);
++            if (!acceptPackage(archive, wanted) || !signerMatches(installed) ||
++                    !AndroidUpdateRelease.APP.equals(installed.packageName) || versionCode(archive) <= versionCode(installed))
++                throw new AndroidUpdateRelease.Invalid();
++        } catch (PackageManager.NameNotFoundException | RuntimeException invalid) {
++            throw new AndroidUpdateRelease.Invalid();
++        }
++    }
++
++    static boolean acceptPackage(PackageInfo info, AndroidUpdateRelease wanted) {
++        return info != null && AndroidUpdateRelease.APP.equals(info.packageName) && wanted.version().equals(info.versionName)
++                && versionCode(info) == wanted.code() && signerMatches(info);
++    }
++
++    @SuppressWarnings("deprecation")
++    private static long versionCode(PackageInfo info) {
++        return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
++    }
++
++    @SuppressWarnings("deprecation")
++    private static boolean signerMatches(PackageInfo info) {
++        Signature[] signers = Build.VERSION.SDK_INT >= 28
++                ? info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners()
++                : info.signatures;
++        return signers != null && signers.length == 1 &&
++                AndroidUpdateRelease.CERT.equals(AndroidUpdateRelease.hex(AndroidUpdateRelease.sha().digest(signers[0].toByteArray())));
++    }
++
++    private void prepareInstall() {
++        final AndroidUpdateRelease wanted = release;
++        if (wanted == null) { state("interrupted"); return; }
++        if (!apk.isFile() || apk.length() != wanted.size()) { state("downloadFailed"); return; }
++        if (!canInstall()) { state("permission"); return; }
++        state("starting");
++        worker.execute(() -> {
++            int created = -1;
++            try {
++                PackageInstaller installer = pm.getPackageInstaller();
++                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
++                params.setAppPackageName(AndroidUpdateRelease.APP);
++                params.setSize(wanted.size());
++                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
++                verifyArchive(wanted);
++                created = installer.createSession(params);
++                try (PackageInstaller.Session installerSession = installer.openSession(created)) {
++                    try (FileInputStream input = new FileInputStream(apk);
++                         OutputStream output = installerSession.openWrite("base.apk", 0, wanted.size())) {
++                        wanted.copyVerified(input, output, null, SystemClock.elapsedRealtime() + 25_000);
++                        installerSession.fsync(output);
++                    }
++                    String token = UUID.randomUUID().toString();
++                    nonce = token;
++                    session = created;
++                    if (!prefs.edit().putBoolean("working", true).putInt("session", created)
++                            .putString("nonce", token).putInt("targetCode", wanted.code()).commit()) throw new IOException("Install state unavailable");
++                    Intent result = new Intent(app, SalahUpdateReceiver.class).setAction(ACTION)
++                            .setData(resultUri(created, token));
++                    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
++                    if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
++                    installerSession.commit(PendingIntent.getBroadcast(app, created, result, flags).getIntentSender());
++                    final int current = created;
++                    ui.post(() -> {
++                        if (session == current && phase.equals("starting")) state("installing");
++                    });
++                }
++            } catch (AndroidUpdateRelease.Invalid invalid) {
++                abandon(created);
++                discardFile();
++                ui.post(() -> { stopWorking(); state("invalid"); });
++            } catch (IOException | RuntimeException installError) {
++                abandon(created);
++                ui.post(() -> { stopWorking(); state("installFailed"); });
++            }
++        });
++    }
++
++    private static Uri resultUri(int session, String nonce) {
++        return Uri.parse("salah-update://" + session + "/" + nonce);
++    }
++
++    @SuppressWarnings("deprecation")
++    void result(Intent result) {
++        if (session < 0 || nonce.isEmpty() || !ACTION.equals(result.getAction()) ||
++                !resultUri(session, nonce).equals(result.getData()) ||
++                result.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != session) return;
++        int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
++        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
++            try {
++                confirmation = Build.VERSION.SDK_INT >= 33
++                        ? result.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
++                        : result.getParcelableExtra(Intent.EXTRA_INTENT);
++            } catch (RuntimeException badIntent) { confirmation = null; }
++            if (confirmation == null) { clear(); state("interrupted"); return; }
++            state("confirm");
++            if (foreground()) openInstaller();
++            return;
++        }
++        stopWorking();
++        if (status == PackageInstaller.STATUS_SUCCESS) {
++            discardFile();
++            state("installed");
++        } else if (release == null || !apk.isFile()) {
++            discardFile();
++            state("interrupted");
++        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
++            state("cancelled");
++        } else if (status == PackageInstaller.STATUS_FAILURE_BLOCKED && !canInstall()) {
++            state("permission");
++        } else {
++            state("installFailed");
++        }
++    }
++
++    private void openInstaller() {
++        if (!foreground() || confirmation == null) return;
++        Intent requested = confirmation;
++        if (host.showUpdateWindow(requested)) {
++            confirmation = null;
++            state("installing");
++        } else {
++            emit();  // Keep an actionable Continue button if Android refused the first launch.
++        }
++    }
++
++    private void abandon(int previous) {
++        if (previous < 0) return;
++        try { pm.getPackageInstaller().abandonSession(previous); }
++        catch (RuntimeException ignored) {}
++    }
++
++    private void discardFile() { if (apk.isFile()) apk.delete(); }
++
++    private void stopWorking() {
++        session = -1;
++        nonce = "";
++        confirmation = null;
++        prefs.edit().clear().apply();
++    }
++
++    private void clear() {
++        int previous = session;
++        stopWorking();
++        abandon(previous);
++        discardFile();
++        release = null;
++        progress = 0;
++    }
++
++    private void state(String next) { phase = next; emit(); }
++
++    private void emit() {
++        if (host == null) return;
++        host.showUpdateState(Wire.json("type", "androidUpdate", "status", phase,
++                "installed", BuildConfig.VERSION_NAME, "available", release == null ? null : release.version(),
++                "progress", progress, "canCheck", !busy()));
++    }
++}
+diff --git a/app/src/main/java/app/salah/prayer/AndroidUpdateRelease.java b/app/src/main/java/app/salah/prayer/AndroidUpdateRelease.java
+new file mode 100644
+index 0000000..fa6ffbe
+--- /dev/null
++++ b/app/src/main/java/app/salah/prayer/AndroidUpdateRelease.java
+@@ -0,0 +1,145 @@
++package app.salah.prayer;
++
++import android.os.SystemClock;
++import org.json.JSONException;
++import org.json.JSONObject;
++import javax.net.ssl.HttpsURLConnection;
++import java.io.ByteArrayOutputStream;
++import java.io.File;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.InputStream;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.security.MessageDigest;
++import java.util.Locale;
++import java.util.function.IntConsumer;
++
++/** The manifest describes a single Android release, never a website release or another host. */
++record AndroidUpdateRelease(String version, int code, long size, String sha256) {
++    static final String APP = "app.salah.prayer.ukireland";
++    static final String CERT = "daee0fcbe26185339e31f1a684516c45fabfcdd43b4184b86b158a537c78cd28";
++    static final String ROOT = "https://raw.githubusercontent.com/Taim-7/salah-app/main/updates/";
++    private static final String FEED = "android-release.json";
++    private static final long MAX_BYTES = 48 * 1024 * 1024;
++    private static final int MAX_METADATA = 8192;
++
++    static final class Invalid extends IOException {
++        Invalid() { super("Invalid Android release"); }
++    }
++    static final class Unpublished extends IOException {
++        Unpublished() { super("No Android release"); }
++    }
++
++    static AndroidUpdateRelease parse(String body) throws Invalid {
++        try {
++            JSONObject json = new JSONObject(body);
++            if (Wire.integer(json, "schema", 1, 1) != 1 || !APP.equals(Wire.text(json, "applicationId", 64)))
++                throw new Invalid();
++            String name = Wire.text(json, "versionName", 18);
++            if (!name.matches("(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})"))
++                throw new Invalid();
++            int code = (int) Wire.integer(json, "versionCode", 1, Integer.MAX_VALUE);
++            String apk = Wire.text(json, "apk", 48);
++            if (!apk.equals(filename(name))) throw new Invalid();
++            long size = Wire.integer(json, "sizeBytes", 1024, MAX_BYTES);
++            String sha = Wire.text(json, "sha256", 64);
++            if (!sha.matches("[0-9a-fA-F]{64}")) throw new Invalid();
++            return new AndroidUpdateRelease(name, code, size, sha.toLowerCase(Locale.ROOT));
++        } catch (JSONException | RuntimeException bad) {
++            throw new Invalid();
++        }
++    }
++
++    private static String filename(String name) { return "Salah-Android-" + name + ".apk"; }
++    String filename() { return filename(version); }
++
++    static AndroidUpdateRelease fetch() throws IOException {
++        HttpsURLConnection http = open(FEED + "?check=" + System.currentTimeMillis(), true);
++        long deadline = SystemClock.elapsedRealtime() + 20_000;
++        try {
++            ByteArrayOutputStream out = new ByteArrayOutputStream();
++            try (InputStream input = http.getInputStream()) {
++                byte[] buffer = new byte[2048];
++                for (int n; (n = input.read(buffer)) != -1; ) {
++                    if (SystemClock.elapsedRealtime() > deadline) throw new IOException("Update check timeout");
++                    if (out.size() + n > MAX_METADATA) throw new Invalid();
++                    out.write(buffer, 0, n);
++                }
++            }
++            return parse(out.toString(StandardCharsets.UTF_8.name()));
++        } finally { http.disconnect(); }
++    }
++
++    private static HttpsURLConnection open(String resource, boolean metadata) throws IOException {
++        // Only the compiled GitHub owner/repo/branch and a locally reconstructed file name are ever requested.
++        HttpsURLConnection http = (HttpsURLConnection) new URL(ROOT + resource).openConnection();
++        try {
++            http.setInstanceFollowRedirects(false);
++            http.setUseCaches(false);
++            http.setRequestProperty("Accept-Encoding", "identity");
++            http.setRequestProperty("Accept", metadata ? "application/json, text/plain" : "application/octet-stream");
++            http.setConnectTimeout(8000);
++            http.setReadTimeout(12000);
++            int status = http.getResponseCode();
++            if (metadata && status == 404) throw new Unpublished();
++            if (status != 200) {
++                if (status >= 300 && status < 500 && status != 429) throw new Invalid();
++                throw new IOException("Update service unavailable");
++            }
++            if (metadata && http.getContentLengthLong() > MAX_METADATA) throw new Invalid();
++            String encoding = http.getContentEncoding();
++            if (encoding != null && !encoding.equalsIgnoreCase("identity")) throw new Invalid();
++            return http;
++        } catch (IOException | RuntimeException error) {
++            http.disconnect();
++            throw error;
++        }
++    }
++
++    void download(File file, IntConsumer progress) throws IOException {
++        // Recheck the filename before constructing the URL even if this record was created in a test.
++        if (!filename().matches("Salah-Android-[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}\\.apk"))
++            throw new Invalid();
++        HttpsURLConnection http = open(filename(), false);
++        try {
++            long reported = http.getContentLengthLong();
++            if (reported >= 0 && reported != size) throw new Invalid();
++            try (InputStream input = http.getInputStream(); FileOutputStream output = new FileOutputStream(file)) {
++                copyVerified(input, output, progress, SystemClock.elapsedRealtime() + 120_000);
++            }
++        } finally { http.disconnect(); }
++    }
++
++    void copyVerified(InputStream input, java.io.OutputStream output, IntConsumer progress, long deadline)
++            throws IOException {
++        MessageDigest digest = sha();
++        byte[] buffer = new byte[64 * 1024];
++        int last = -1;
++        long read = 0;
++        for (int n; (n = input.read(buffer)) != -1; ) {
++            if (SystemClock.elapsedRealtime() > deadline) throw new IOException("Update download timeout");
++            if (n > size - read) throw new Invalid();
++            output.write(buffer, 0, n);
++            digest.update(buffer, 0, n);
++            read += n;
++            int percent = (int) (read * 100 / size);
++            if (progress != null && percent != last) { progress.accept(percent); last = percent; }
++        }
++        if (read != size || !hex(digest.digest()).equals(sha256)) throw new Invalid();
++    }
++
++    static MessageDigest sha() {
++        try { return MessageDigest.getInstance("SHA-256"); }
++        catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
++    }
++
++    static String hex(byte[] bytes) {
++        StringBuilder text = new StringBuilder(bytes.length * 2);
++        for (byte value : bytes) {
++            text.append(Character.forDigit((value >>> 4) & 15, 16));
++            text.append(Character.forDigit(value & 15, 16));
++        }
++        return text.toString();
++    }
++}
+diff --git a/app/src/main/java/app/salah/prayer/AppUpdates.java b/app/src/main/java/app/salah/prayer/AppUpdates.java
+deleted file mode 100644
+index f92481f..0000000
+--- a/app/src/main/java/app/salah/prayer/AppUpdates.java
++++ /dev/null
+@@ -1,63 +0,0 @@
+-package app.salah.prayer;
+-
+-import android.webkit.WebResourceResponse;
+-
+-import org.json.JSONObject;
+-
+-import java.io.ByteArrayInputStream;
+-import java.io.ByteArrayOutputStream;
+-import java.io.IOException;
+-import java.io.InputStream;
+-import java.net.URL;
+-import java.util.Collections;
+-
+-import javax.net.ssl.HttpsURLConnection;
+-
+-final class AppUpdates {
+-    static final String FEED_PATH = "updates/release.json";
+-    private static final String UPDATE_ROOT = "https://raw.githubusercontent.com/Taim-7/salah-app/main/";
+-    private static final int MAX_FEED_BYTES = 8192;
+-
+-    private AppUpdates() {}
+-
+-    static JSONObject installedVersion() {
+-        return Wire.json("type", "appVersion", "versionName", BuildConfig.VERSION_NAME,
+-                "versionCode", BuildConfig.VERSION_CODE, "downloadRoot", UPDATE_ROOT + "updates/");
+-    }
+-
+-    static WebResourceResponse fetchRelease() {
+-        HttpsURLConnection connection = null;
+-        try {
+-            URL address = new URL(UPDATE_ROOT + FEED_PATH + "?check=" + System.currentTimeMillis());
+-            connection = (HttpsURLConnection) address.openConnection();
+-            connection.setInstanceFollowRedirects(false);
+-            connection.setConnectTimeout(5000);
+-            connection.setReadTimeout(5000);
+-            connection.setUseCaches(false);
+-            int status = connection.getResponseCode();
+-            if (status == 404) return response(404, "Not Found", new byte[0]);
+-            if (status == 200 && connection.getContentLength() <= MAX_FEED_BYTES) {
+-                try (InputStream input = connection.getInputStream()) {
+-                    ByteArrayOutputStream body = new ByteArrayOutputStream();
+-                    byte[] buffer = new byte[1024];
+-                    int count;
+-                    while ((count = input.read(buffer)) != -1) {
+-                        if (body.size() + count > MAX_FEED_BYTES) break;
+-                        body.write(buffer, 0, count);
+-                    }
+-                    if (count == -1) return response(200, "OK", body.toByteArray());
+-                }
+-            }
+-        } catch (IOException ignored) {
+-            // Settings shows a retry message when GitHub cannot be reached.
+-        } finally {
+-            if (connection != null) connection.disconnect();
+-        }
+-        return response(503, "Unavailable", new byte[0]);
+-    }
+-
+-    private static WebResourceResponse response(int code, String reason, byte[] payload) {
+-        return new WebResourceResponse("application/json", "UTF-8", code, reason,
+-                Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(payload));
+-    }
+-}
+diff --git a/app/src/main/java/app/salah/prayer/CompassPulse.java b/app/src/main/java/app/salah/prayer/CompassPulse.java
+index 525cb40..3be554e 100644
+--- a/app/src/main/java/app/salah/prayer/CompassPulse.java
++++ b/app/src/main/java/app/salah/prayer/CompassPulse.java
+@@ -15,10 +15,13 @@ import android.view.View;
+ final class CompassPulse {
+     private static final long[] ALIGNMENT_PATTERN = {0, 45, 95, 110};
+     private static final int GUIDE_LENGTH = 32;
++    private static final int NEAR_LENGTH = 72;
++    private static final int GUIDE = 0, NEAR = 1, ALIGNMENT = 2;
+     private static final int ALIGNMENT_LENGTH = 250;
+     private Vibrator active;
+     private long end;
+-    private long lastGuide = -220;
++    private long lastGuide = -160;
++    private long lastNear = -1000;
+     private long lastAlignment = -1500;
+ 
+     boolean playing() {
+@@ -28,19 +31,26 @@ final class CompassPulse {
+     void guide(View view) {
+         long now = SystemClock.elapsedRealtime();
+         // Secondary safety bound in case the web process submits duplicate requests.
+-        if (playing() || now - lastGuide < 220 || now - lastAlignment < ALIGNMENT_LENGTH) return;
+-        if (vibrate(view, now, false)) lastGuide = now;
++        if (playing() || now - lastGuide < 160 || now - lastAlignment < ALIGNMENT_LENGTH) return;
++        if (vibrate(view, now, GUIDE)) lastGuide = now;
++    }
++
++    void near(View view) {
++        long now = SystemClock.elapsedRealtime();
++        if (now - lastNear < 1000 || now - lastAlignment < ALIGNMENT_LENGTH) return;
++        stop();
++        if (vibrate(view, now, NEAR)) lastNear = now;
+     }
+ 
+     void play(View view) {
+         long now = SystemClock.elapsedRealtime();
+         if (now - lastAlignment < 1500) return;
+         stop();  // A guidance tap must not cover the start of the lock pattern.
+-        if (vibrate(view, now, true)) lastAlignment = now;
++        if (vibrate(view, now, ALIGNMENT)) lastAlignment = now;
+     }
+ 
+     @SuppressWarnings("deprecation")
+-    private boolean vibrate(View view, long now, boolean aligned) {
++    private boolean vibrate(View view, long now, int cue) {
+         if (view == null || !view.isHapticFeedbackEnabled()) return false;
+         Context context = view.getContext();
+         try {
+@@ -56,10 +66,12 @@ final class CompassPulse {
+                 motor = context.getSystemService(Vibrator.class);
+             }
+             if (motor == null || !motor.hasVibrator()) return false;
+-            VibrationEffect effect = aligned
++            int length = cue == ALIGNMENT ? ALIGNMENT_LENGTH : cue == NEAR ? NEAR_LENGTH : GUIDE_LENGTH;
++            int intensity = cue == NEAR ? 195 : 135;
++            VibrationEffect effect = cue == ALIGNMENT
+                     ? VibrationEffect.createWaveform(ALIGNMENT_PATTERN, -1)
+-                    : VibrationEffect.createOneShot(GUIDE_LENGTH,
+-                            motor.hasAmplitudeControl() ? 135 : VibrationEffect.DEFAULT_AMPLITUDE);
++                    : VibrationEffect.createOneShot(length,
++                            motor.hasAmplitudeControl() ? intensity : VibrationEffect.DEFAULT_AMPLITUDE);
+             if (Build.VERSION.SDK_INT >= 33) {
+                 motor.vibrate(effect, new VibrationAttributes.Builder()
+                         .setUsage(VibrationAttributes.USAGE_TOUCH).build());
+@@ -69,7 +81,7 @@ final class CompassPulse {
+                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+             }
+             active = motor;
+-            end = now + (aligned ? ALIGNMENT_LENGTH : GUIDE_LENGTH);
++            end = now + length;
+             return true;
+         } catch (RuntimeException ignored) {
+             // No hardware, permission, or service must ever stop the compass.
+@@ -79,7 +91,8 @@ final class CompassPulse {
+ 
+     void reset() {
+         stop();
+-        lastGuide = -220;
++        lastGuide = -160;
++        lastNear = -1000;
+         lastAlignment = -1500;
+     }
+ 
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index e8c0f88..ac121e5 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -51,7 +51,7 @@ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+ 
+-public class MainActivity extends Activity implements AlarmScheduler.VisibleScreen {
++public class MainActivity extends Activity implements AlarmScheduler.VisibleScreen, AndroidAppUpdater.Host {
+     private static final String HOST = WebViewAssetLoader.DEFAULT_DOMAIN;
+     private static final String ORIGIN = "https://" + HOST;
+     private static final String ROOT = "/assets/salah/";
+@@ -69,6 +69,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     private JavaScriptReplyProxy page;
+     private AlarmScheduler scheduler;
+     private DeviceInputs inputs;
++    private AndroidAppUpdater appUpdater;
+     private final CompassPulse compassPulse = new CompassPulse();
+     private boolean visible, ready, pagePlanError, resumed;
+     private int availableAccess = -1;
+@@ -88,6 +89,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         scheduler = new AlarmScheduler(this);
+         scheduler.createChannels();
+         inputs = new DeviceInputs(this, this::send);
++        appUpdater = AndroidAppUpdater.get(this);
+         content = new FrameLayout(this);
+         setContentView(content);
+         applyBackground(devicePrefs.getString("palette", "midnight"));
+@@ -183,8 +185,6 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+             @Override
+             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                 Uri uri = request.getUrl();
+-                if (local(uri) && (ROOT + AppUpdates.FEED_PATH).equals(uri.getPath()) && "GET".equals(request.getMethod()))
+-                    return AppUpdates.fetchRelease();
+                 if (local(uri)) return serveLocal(loader, uri);
+                 if ("https".equals(uri.getScheme()) &&
+                         ("api.aladhan.com".equals(uri.getHost()) || "raw.githubusercontent.com".equals(uri.getHost()))) {
+@@ -319,11 +319,17 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                 case "ready":
+                     ready = true;
+                     send(Wire.json("type", "compassFocus", "focused", resumed && hasWindowFocus()));
+-                    send(AppUpdates.installedVersion());
++                    if (appUpdater != null) appUpdater.attach(this);
+                     updateAlertStatus();
+                     publishAccess();
+                     showPendingWidgetScreen();
+                     break;
++                case "updateCheck":
++                    if (appUpdater != null) appUpdater.check();
++                    break;
++                case "updateAction":
++                    if (appUpdater != null) appUpdater.action();
++                    break;
+                 case "appearance":
+                     applyAppearance(Wire.choice(entry, "palette", PALETTES), Wire.choice(entry, "shape", SHAPES));
+                     String layout = Wire.choice(entry, "layout", "compact", "timeline", "horizon");
+@@ -355,6 +361,11 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                         compassPulse.guide(web);
+                     }
+                     break;
++                case "compassNear":
++                    if (freshCompassCue(entry) && Wire.number(entry, "distance", 2, 5.500000001) > 2) {
++                        compassPulse.near(web);
++                    }
++                    break;
+                 case "alignmentHaptic":
+                     if (freshCompassCue(entry)) compassPulse.play(web);
+                     break;
+@@ -676,6 +687,18 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         publishAccess();
+     }
+ 
++    @Override public boolean canShowUpdateWindow() {
++        return resumed && visible && ready && hasWindowFocus() && !isFinishing();
++    }
++
++    @Override public boolean showUpdateWindow(Intent intent) {
++        return canShowUpdateWindow() && startExternal(intent, -1);
++    }
++
++    @Override public void showUpdateState(JSONObject state) {
++        if (ready) send(state);
++    }
++
+     private boolean startExternal(Intent intent, int request) {
+         try {
+             if (request < 0) startActivity(intent);
+@@ -768,6 +791,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+             publishAccess();
+             updateAlertStatus();
+             AdhanPlaybackService.showAlarmWhenSalahIsVisible();
++            if (appUpdater != null) appUpdater.resumed();
+         }
+     }
+ 
+@@ -809,6 +833,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+ 
+     @Override
+     protected void onDestroy() {
++        if (appUpdater != null) appUpdater.detach(this);
+         if (filePicker != null) filePicker.onReceiveValue(null);
+         page = null;
+         if (web != null) {
+diff --git a/app/src/main/java/app/salah/prayer/SalahUpdateReceiver.java b/app/src/main/java/app/salah/prayer/SalahUpdateReceiver.java
+new file mode 100644
+index 0000000..b60784f
+--- /dev/null
++++ b/app/src/main/java/app/salah/prayer/SalahUpdateReceiver.java
+@@ -0,0 +1,12 @@
++package app.salah.prayer;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++
++/** Only the system installer has the explicit session-specific PendingIntent. */
++public final class SalahUpdateReceiver extends BroadcastReceiver {
++    @Override public void onReceive(Context context, Intent intent) {
++        AndroidAppUpdater.get(context).result(intent);
++    }
++}
+diff --git a/web/android-updates.js b/web/android-updates.js
+new file mode 100644
+index 0000000..a247295
+--- /dev/null
++++ b/web/android-updates.js
+@@ -0,0 +1,105 @@
++(function (root) {
++  'use strict';
++  // The public website keeps its own updater. This controller runs only with the native bridge.
++  const labels = {
++    EN: {
++      check: 'Check for updates', idle: 'Check GitHub for a newer Android APK.',
++      checking: 'Checking for Android updates…', available: 'Android version {version} is available.',
++      latest: 'You have the latest Android version.', ahead: 'This app is newer than the published Android release.',
++      unpublished: 'No Android update information is available yet.',
++      network: 'Could not check for updates. Check your connection and try again.',
++      invalid: 'The Android update could not be verified. Nothing was installed.',
++      downloading: 'Downloading Android update… {percent}',
++      downloadFailed: 'The download stopped. Check your connection or available storage and try again.',
++      verifying: 'Verifying the Android APK…', starting: 'Getting Android’s installer ready…',
++      permission: 'Android needs your permission to install updates from Salah. Allow it in Settings, then come back here.',
++      permissionManual: 'Open Android Settings → Apps → Special access → Install unknown apps → Salah, then return here.',
++      ready: 'The verified update is ready to install.',
++      confirm: 'Open Android’s installer and confirm the update.',
++      installing: 'Confirm the update in Android’s installer. Salah may close briefly.',
++      installed: 'Update installed. Open Salah again if it has closed.',
++      cancelled: 'Installation was cancelled. Nothing was changed.',
++      installFailed: 'Android did not finish installing the update. You can try again.',
++      interrupted: 'The previous update was interrupted. Check for updates again.',
++      downloadButton: 'Download and install', retry: 'Retry download', allow: 'Allow installs from Salah',
++      permissionDone: 'I changed the permission', install: 'Install verified update',
++      continue: 'Open Android installer', retryInstall: 'Try installation again'
++    },
++    AR: {
++      check: 'تحقّق من تحديثات أندرويد', idle: 'تحقّق من توفر إصدار أحدث لأندرويد على GitHub.',
++      checking: 'جارٍ التحقق من تحديثات أندرويد…', available: 'يتوفر إصدار أندرويد {version}.',
++      latest: 'لديك أحدث إصدار لأندرويد.', ahead: 'إصدار تطبيقك أحدث من الإصدار المنشور لأندرويد.',
++      unpublished: 'معلومات تحديث أندرويد غير متوفرة بعد.',
++      network: 'تعذّر التحقق من التحديثات. تحقّق من الاتصال وحاول مرة أخرى.',
++      invalid: 'تعذّر التحقق من صحة تحديث أندرويد. لم يُثبَّت شيء.',
++      downloading: 'جارٍ تنزيل تحديث أندرويد… {percent}',
++      downloadFailed: 'توقّف التنزيل. تحقّق من الاتصال أو مساحة التخزين وحاول مرة أخرى.',
++      verifying: 'جارٍ التحقق من ملف تثبيت أندرويد…', starting: 'جارٍ تجهيز مثبّت أندرويد…',
++      permission: 'يحتاج أندرويد إلى إذن لتثبيت التحديثات من تطبيق الصلاة. امنح الإذن من الإعدادات ثم عُد إلى هنا.',
++      permissionManual: 'افتح إعدادات أندرويد ← التطبيقات ← الوصول الخاص ← تثبيت تطبيقات غير معروفة ← الصلاة، ثم عُد إلى هنا.',
++      ready: 'تم التحقق من التحديث وهو جاهز للتثبيت.',
++      confirm: 'افتح مثبّت أندرويد وأكّد التحديث.',
++      installing: 'أكّد التحديث في مثبّت أندرويد. قد يُغلَق التطبيق مؤقتًا.',
++      installed: 'تم تثبيت التحديث. افتح التطبيق مجددًا إذا أُغلِق.',
++      cancelled: 'أُلغي التثبيت. لم يتغير شيء.',
++      installFailed: 'لم يُكمل أندرويد تثبيت التحديث. يمكنك المحاولة مرة أخرى.',
++      interrupted: 'توقّف التحديث السابق. تحقّق من التحديثات مجددًا.',
++      downloadButton: 'تنزيل وتثبيت', retry: 'إعادة التنزيل', allow: 'السماح بالتثبيت من تطبيق الصلاة',
++      permissionDone: 'تم تغيير الإذن', install: 'تثبيت التحديث بعد التحقق',
++      continue: 'فتح مثبّت أندرويد', retryInstall: 'إعادة محاولة التثبيت'
++    }
++  };
++  const actions = Object.freeze({
++    available: 'downloadButton', downloadFailed: 'retry', permission: 'allow',
++    permissionManual: 'permissionDone', ready: 'install', confirm: 'continue',
++    cancelled: 'retryInstall', installFailed: 'retryInstall'
++  });
++
++  function init(native, arabic) {
++    const words = labels[arabic ? 'AR' : 'EN'];
++    const section = document.getElementById('softwareUpdates');
++    const installed = document.getElementById('installedVersion');
++    const status = document.getElementById('updateStatus');
++    const check = document.getElementById('checkUpdates');
++    const old = document.getElementById('downloadUpdate');
++    const action = document.createElement('button');
++    action.className = old.className;
++    action.id = old.id;
++    action.type = 'button';
++    action.hidden = true;
++    old.replaceWith(action);
++    document.getElementById('applyWebUpdate').hidden = true;
++    installed.textContent = root.SalahBuild.versionName;
++    installed.dir = 'ltr';
++    check.textContent = words.check;
++    check.disabled = true;
++    status.textContent = words.idle;
++    section.hidden = false;
++    const pct = new Intl.NumberFormat(arabic ? 'ar-u-nu-arab' : 'en-GB', {style:'percent'});
++    function setText(element, value) {
++      if (element.textContent !== value) element.textContent = value;
++    }
++    function lockButtons() { check.disabled = action.disabled = true; }
++    native.on('androidUpdate', message => {
++      const key = Object.hasOwn(words, message.status) ? message.status : 'invalid';
++      const version = typeof message.available === 'string' ? '\u2066' + message.available + '\u2069' : '';
++      const percent = pct.format(Math.max(0, Math.min(100, Number(message.progress) || 0)) / 100);
++      if (typeof message.installed === 'string') setText(installed, message.installed);
++      setText(status, words[key].replace('{version}', version).replace('{percent}', percent));
++      check.disabled = message.canCheck !== true;
++      action.hidden = !Object.hasOwn(actions, key);
++      action.disabled = action.hidden;
++      if (!action.hidden) setText(action, words[actions[key]]);
++    });
++    check.addEventListener('click', () => {
++      lockButtons();
++      native.send('updateCheck');
++    });
++    action.addEventListener('click', () => {
++      lockButtons();
++      native.send('updateAction');
++    });
++  }
++
++  root.SalahAndroidUpdates = { init };
++})(window);
+diff --git a/web/app.js b/web/app.js
+index a96aae0..f2c0494 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -127,7 +127,8 @@
+   const { t:translate, uiLocale, isArabic } = SalahLocale.start(cfg.language);
+   SalahLearn.init(isArabic);
+   SalahRemembrance.init(translate, isArabic, uiLocale);
+-  window.SalahUpdates?.init(translate, native);
++  if (native) SalahAndroidUpdates.init(native, isArabic);
++  else window.SalahUpdates?.init(translate, null);
+   const store = () => {
+     try { localStorage.setItem('salah-config', JSON.stringify(cfg)); } catch {}
+     if (nativeReady) queueMicrotask(checkPrayerReminders);
+@@ -1768,12 +1769,17 @@
+   // setting. The device media volume still controls the actual output.
+   const compassAudio = native ? SalahAudio.create(100) : audio;
+   const alignmentLimit = 2;
++  const nearFeedbackLimit = 5.5;
++  const approachClick = [[1040, 0, .048, .034]];
++  const nearNote = [[580, 0, .14, .105]];
+   const levelLimit = Math.cos(25 * Math.PI / 180);
+   const androidLevelLimit = Math.cos(20 * Math.PI / 180);
+   const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
+-  const headingFilter = createHeadingFilter(native ? 3 : 5);
++  const headingFilter = createHeadingFilter(native ? 3 : 5, !!native);
+   const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit) : null;
+   const androidGuide = native ? SalahCompass.createGuideCue(alignmentLimit) : null;
++  const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 120) : null;
++  let lastApproachDistance = Infinity, guideHold = -Infinity;
+   let pulseUntil = -Infinity, compassFocused = true;
+   let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+@@ -1827,7 +1833,7 @@
+     if (compassProblem === problem) return;
+     compassProblem = problem;
+     clearTimeout(compassProblemTimer);
+-    if (problem) compassProblemTimer = setTimeout(() => announceCompassIssue(problem), 1400);
++    if (problem && (!native || problem !== 'jump')) compassProblemTimer = setTimeout(() => announceCompassIssue(problem), 1400);
+   }
+ 
+   function compassPoint(degrees, radius) {
+@@ -1874,6 +1880,8 @@
+       alignmentChimed = false;
+       androidAlignment?.reset();
+       androidGuide?.reset();
++      androidNear?.reset();
++      lastApproachDistance = Infinity;
+       if (native && performance.now() < pulseUntil) {
+         native.send('cancelCompassPulse');
+         pulseUntil = -Infinity;
+@@ -1918,8 +1926,9 @@
+       cue = compassReading.portrait ? 'Hold your phone flat' : 'Turn your phone upright';
+       help = compassReading.portrait ? 'Keep the screen facing upwards.' : 'Use portrait orientation with the screen facing upwards.';
+     } else if (jumped) {
+-      state = 'waiting'; cue = 'Compass reading jumped'; mark = '…';
+-      help = 'Hold the phone flat and steady. If the reading stays paused, tap Restart compass.';
++      state = 'waiting'; cue = native ? 'Compass settling' : 'Compass reading jumped'; mark = '…';
++      help = native ? 'Hold the phone flat and steady. Guidance resumes automatically.' :
++        'Hold the phone flat and steady. If the reading stays paused, tap Restart compass.';
+     } else if (problem === 'interference') {
+       state = 'weak'; cue = 'Possible magnetic interference'; mark = '!';
+       help = 'Move away from metal and remove any magnetic case, then check again.';
+@@ -1931,6 +1940,7 @@
+     } else if (live) {
+       state = aligned ? 'aligned' : near ? 'near' : 'turn';
+       cue = inRange ? (approximate || !aligned ? 'Approximate alignment' : 'Heading aligned') + ' · ' + angle + '° off' :
++        native && difference <= nearFeedbackLimit ? 'Nearly aligned' + ' · ' + angle + '° off' :
+         near ? 'A little to the ' + turn : 'Turn ' + turn + ' ' + angle + '°';
+       mark = inRange ? (aligned && !approximate ? '✓' : '≈') : direction < 0 ? '↶' : '↷';
+       help = !knownAccuracy ? 'This device gives no compass accuracy estimate.' :
+@@ -1954,7 +1964,7 @@
+     $('qiblaTurnAngle').textContent = waitingForHeading ? '—' : (live ? angle : qiblaTarget.bearing.toFixed(1)) + '°';
+     $('qiblaTurnLabel').textContent = live ? (inRange ? 'From Qibla' : 'Turn ' + turn) :
+       waitingForHeading ? 'Compass paused' : 'From true north';
+-    if (qiblaCompassOn) $('startCompass').textContent = jumped ? 'Restart compass' : 'Stop compass';
++    if (qiblaCompassOn) $('startCompass').textContent = jumped && !native ? 'Restart compass' : 'Stop compass';
+     $('qiblaPrecisionRow').hidden = !compassReading || compassReading.tilted || compassReading.interfered ||
+       jumped || (!knownAccuracy && validHeading);
+     $('qiblaPrecision').textContent = accuracy < 0 ? 'Uncalibrated' : knownAccuracy ?
+@@ -1981,12 +1991,26 @@
+         pulseUntil = -Infinity;
+       }
+       const arrived = androidAlignment.check(sample?.time, usable ? difference : null, sample?.steady);
+-      if (!cfg.qiblaSound || !usable) return;
++      const close = androidNear.check(sample?.time, usable ? difference : null, usable);
++      if (!cfg.qiblaSound || !usable) {
++        lastApproachDistance = Infinity;
++        return;
++      }
+       if (arrived) {
+         playCompassChime(alignmentNotes);
+         pulseUntil = performance.now() + 250;
++        guideHold = sample.time + 260;
+         native.send('alignmentHaptic', { run:compassRun, time:sample.time });
+-      } else if (androidGuide.check(sample.time, difference, androidAlignment.latched())) {
++      } else if (close && !inRange && !androidAlignment.latched()) {
++        playCompassChime(nearNote);
++        pulseUntil = performance.now() + 72;
++        guideHold = sample.time + 180;
++        native.send('compassNear', { run:compassRun, time:sample.time, distance:difference });
++      } else if (sample.time >= guideHold && androidGuide.check(sample.time, difference, androidAlignment.latched())) {
++        if (difference > nearFeedbackLimit && difference <= 14 && Number.isFinite(lastApproachDistance) &&
++            difference < lastApproachDistance - .2)
++          compassAudio.chime(approachClick);
++        lastApproachDistance = difference;
+         pulseUntil = performance.now() + 32;
+         native.send('compassGuide', { run:compassRun, time:sample.time, distance:difference });
+       }
+@@ -2086,6 +2110,8 @@
+       // the user restarts, even when it briefly reports poor accuracy.
+       compassSource = source;
+       filtered = headingFilter.read(heading, now);
++    } else if (native) {
++      headingFilter.interrupt();
+     } else if (interfered) {
+       headingFilter.reset();
+     } else {
+@@ -2097,7 +2123,8 @@
+     headingTimer = setTimeout(() => {
+       headingExpired = true;
+       if (!compassReading?.jumped && !compassReading?.tilted) compassReading = null;
+-      headingFilter.pause();
++      if (native) headingFilter.interrupt();
++      else headingFilter.pause();
+       renderQibla();
+     }, 8000);
+     renderQibla();
+@@ -2117,7 +2144,7 @@
+     if (sample.status !== 'heading') return;
+     const { heading, accuracy, portrait, level, time, rotation, fieldMicrotesla } = sample;
+     if (nativeCompassRotation !== undefined && nativeCompassRotation !== rotation) {
+-      headingFilter.reset();
++      headingFilter.interrupt();
+       portraitReadyAt = time + 250;
+     }
+     nativeCompassRotation = rotation;
+@@ -2141,6 +2168,9 @@
+     pulseUntil = -Infinity;
+     androidAlignment?.reset();
+     androidGuide?.reset();
++    androidNear?.reset();
++    lastApproachDistance = Infinity;
++    guideHold = -Infinity;
+     if (native) {
+       compassAudio.stop();
+       native.send('stopCompass');
+@@ -2178,7 +2208,7 @@
+   }
+ 
+   $('startCompass').addEventListener('click', async () => {
+-    const restart = qiblaCompassOn && compassReading?.jumped;
++    const restart = !native && qiblaCompassOn && compassReading?.jumped;
+     if (qiblaCompassOn || compassStarting) {
+       stopCompass();
+       if (!restart) return;
+diff --git a/web/build-info.js b/web/build-info.js
+index acc634e..b9242da 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.10","versionCode":29,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.11","versionCode":30,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass.js b/web/compass.js
+index 0dbfc50..e6240e5 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -51,18 +51,44 @@
+       Math.abs(observed - expected) > Math.max(10, expected * .25);
+   }
+ 
+-  function createHeadingFilter(steadySpread = 5) {
++  function createHeadingFilter(steadySpread = 5, recoverAutomatically = false) {
+     const headings = [];
+     const rotations = [];
+-    let accepted = null, candidate = null, previousRate = null;
++    let accepted = null, candidate = null, previousRate = null, recovery = null;
++    let needsStableHeading = false;
+ 
+     function pause() {
+       headings.length = rotations.length = 0;
+-      candidate = previousRate = null;
++      candidate = previousRate = recovery = null;
+     }
+     function reset() {
+       pause();
+       accepted = null;
++      needsStableHeading = false;
++    }
++    function interrupt() {
++      pause();
++      needsStableHeading = recoverAutomatically;
++    }
++
++    function stableAgain(heading, time) {
++      const delta = recovery ? signedTurn(recovery.anchor, heading) : 0;
++      if (!recovery || time <= recovery.last || time - recovery.last > 280 ||
++          Math.max(recovery.max, delta) - Math.min(recovery.min, delta) > 3) {
++        recovery = { anchor:heading, since:time, last:time, kept:time, min:0, max:0, samples:1 };
++      } else {
++        recovery.last = time;
++        recovery.min = Math.min(recovery.min, delta);
++        recovery.max = Math.max(recovery.max, delta);
++        if (time - recovery.kept >= 50) {
++          recovery.kept = time;
++          recovery.samples++;
++        }
++      }
++      if (time - recovery.since < 650 || recovery.samples < 6) return false;
++      // Start the normal median/steadiness filter afresh; never reuse the old direction.
++      reset();
++      return true;
+     }
+ 
+     function recordRotation(rate, time) {
+@@ -79,6 +105,7 @@
+     }
+ 
+     function read(heading, time) {
++      if (needsStableHeading && !stableAgain(heading, time)) return { heading:null, steady:false, jumped:true };
+       const delta = accepted ? signedTurn(accepted.heading, heading) : 0;
+       const change = Math.abs(delta);
+       if (change >= jumpLimit) {
+@@ -92,11 +119,12 @@
+         headings.length = 0;
+         const agrees = change >= 175 || Math.sign(delta) === Math.sign(degrees);
+         if (!agrees || elapsed < 65 || elapsed > 280 || Math.abs(degrees) < change * .7) {
+-          return { heading:null, steady:false, jumped:true };
++          if (!recoverAutomatically || !stableAgain(heading, time))
++            return { heading:null, steady:false, jumped:true };
+         }
+       }
+       accepted = { heading, time };
+-      candidate = null;
++      candidate = recovery = null;
+ 
+       while (headings.length && headings[0].time < time - headingWindow) headings.shift();
+       const last = headings.at(-1);
+@@ -112,33 +140,39 @@
+       };
+     }
+ 
+-    return { read, recordRotation, pause, reset };
++    return { read, recordRotation, interrupt, pause, reset };
+   }
+ 
+   // A brief wobble, a tilted phone or a dropped sensor sample isn't a new arrival.
+   // The heading filter already requires three consistent samples before entry.
+-  function createAlignmentCue(limit) {
+-    let latched, outsideSince, lastTime, lastCue;
++  function createAlignmentCue(limit, exitPadding = 1, repeatDelay = 1500, settleTime = 0) {
++    let latched, outsideSince, insideSince, lastTime, lastCue;
+     function reset() {
+       latched = false;
+-      outsideSince = null;
++      insideSince = outsideSince = null;
+       lastTime = lastCue = -Infinity;
+     }
+     function check(time, distance, steady) {
+       if (!Number.isFinite(time) || !Number.isFinite(distance)) {
+-        outsideSince = null;
++        insideSince = outsideSince = null;
+         return false;
+       }
+       if (time <= lastTime) return false;
+-      if (time - lastTime > 350) outsideSince = null;
++      if (time - lastTime > 350) insideSince = outsideSince = null;
+       lastTime = time;
+-      if (distance > limit + 1) {
++      if (distance > limit + exitPadding) {
++        insideSince = null;
+         if (outsideSince === null) outsideSince = time;
+         if (time - outsideSince >= 400) latched = false;
+         return false;
+       }
+       outsideSince = null;
+-      if (latched || !steady || distance > limit + 1e-9 || time - lastCue < 1500) return false;
++      if (latched || !steady || distance > limit + 1e-9 || time - lastCue < repeatDelay) {
++        insideSince = null;
++        return false;
++      }
++      if (insideSince === null) insideSince = time;
++      if (time - insideSince < settleTime) return false;
+       latched = true;
+       lastCue = time;
+       return true;
+@@ -156,8 +190,8 @@
+           distance < 0 || distance > 180) return false;
+       lastReading = time;
+       if (aligned || distance <= limit + 1e-9) return false;
+-      // A smooth speedup on approach: ~1.55s directly opposite, ~0.37s just before lock.
+-      const interval = 225 + 1325 * Math.sqrt(distance / 180);
++      // ~1.0s opposite Qibla to ~0.24s just outside exact alignment.
++      const interval = 160 + 840 * Math.sqrt(distance / 180);
+       if (time - lastPulse < interval) return false;
+       lastPulse = time;
+       return true;
+diff --git a/web/index.html b/web/index.html
+index 60a85aa..3e81574 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -534,6 +534,6 @@
+   <div class="occasion-dialog-body remembrance-list" id="remembranceList"></div>
+ </dialog>
+ <script src="./locales.js"></script><script src="./region.js"></script><script src="./solar.js"></script><script src="./providers.js"></script><script src="./timetable.js"></script><script src="./hijri.js"></script><script src="./audio.js"></script><script src="./compass.js"></script><script src="./alerts.js"></script><script src="./platform.js"></script>
+-<script src="./al-mulk.js"></script><script src="./learn-text.js"></script><script src="./learn-topics.js"></script><script src="./learn-evidence.js"></script><script src="./learn.js"></script><script src="./remembrance.js"></script><script src="./build-info.js"></script><script src="./updates.js"></script><script src="./app.js"></script>
++<script src="./al-mulk.js"></script><script src="./learn-text.js"></script><script src="./learn-topics.js"></script><script src="./learn-evidence.js"></script><script src="./learn.js"></script><script src="./remembrance.js"></script><script src="./build-info.js"></script><script src="./updates.js"></script><script src="./android-updates.js"></script><script src="./app.js"></script>
+ </body>
+ </html>
+diff --git a/web/locales.js b/web/locales.js
+index 4609038..838250b 100644
+--- a/web/locales.js
++++ b/web/locales.js
+@@ -362,6 +362,8 @@ Compass|البوصلة
+ Compass paused|البوصلة متوقفة مؤقتاً
+ Compass reading is weak|إشارة البوصلة ضعيفة
+ Compass reading jumped|تغيّرت قراءة البوصلة فجأة
++Compass settling|جارٍ تثبيت قراءة البوصلة
++Nearly aligned|قريب من اتجاه القبلة
+ Compass unavailable|البوصلة غير متاحة
+ Connect to the internet to download the adhan for scheduled playback.|اتصل بالإنترنت لتنزيل الأذان وتشغيله في المواعيد المحددة.
+ Cool slate|رمادي بارد
+@@ -410,6 +412,7 @@ Heading aligned|الاتجاه نحو القبلة
+ {state} · {degrees}° off|{state} · الفرق {degrees}°
+ Hold the phone flat and steady. If the reading stays paused, tap Restart compass.|أبقِ الهاتف مستوياً وثابتاً. إذا بقيت القراءة متوقفة، اضغط إعادة تشغيل البوصلة.
+ Hold the phone flat, away from metal.|أبقِ الهاتف مستوياً وبعيداً عن المعادن.
++Hold the phone flat and steady. Guidance resumes automatically.|أبقِ الهاتف مستويًا وثابتًا. سيستأنف التوجيه تلقائيًا.
+ Hold your phone flat|أبقِ الهاتف مستوياً
+ Hold your phone flat and still.|أبقِ الهاتف مستوياً وثابتاً.
+ Hold your phone flat.|أبقِ الهاتف مستوياً.
+diff --git a/web/tests/test-android-access-qibla.py b/web/tests/test-android-access-qibla.py
+index bcca689..be350b3 100644
+--- a/web/tests/test-android-access-qibla.py
++++ b/web/tests/test-android-access-qibla.py
+@@ -294,7 +294,7 @@ try:
+         expect(dial).to_have_attribute('data-state', 'near')
+         expect(page.locator('#qiblaTurnAngle')).to_have_text('2.1°')
+         sample(1975, 3, offset=90)
+-        expect(page.locator('#qiblaCue')).to_have_text('Compass reading jumped')
++        expect(page.locator('#qiblaCue')).to_have_text('Compass settling')
+         expect(dial).to_have_attribute('data-state', 'waiting')
+         sample(2050, 3, strength=92)
+         expect(page.locator('#qiblaCue')).to_have_text('Possible magnetic interference')
+@@ -303,19 +303,23 @@ try:
+         sample(2125, 3, level=.92)
+         expect(page.locator('#qiblaCue')).to_have_text('Hold your phone flat')
+         sample(2200, 3, offset=0)
++        expect(page.locator('#qiblaTurnAngle')).to_have_text('—')
++        expect(page.locator('#startCompass')).to_have_text('Stop compass')
++        for time in range(2275, 3251, 75):
++            sample(time, 3, offset=0)
+         expect(dial).to_have_attribute('data-state', 'aligned')
+         expect(page.locator('#qiblaTurnAngle')).to_have_text('0°')
+         guide_count = lambda: page.evaluate("nativeMessages.filter(m => m.type === 'compassGuide').length")
+         before = guide_count()
+-        for time in range(2750, 4101, 75):
++        for time in range(3325, 4676, 75):
+             sample(time, 3, offset=12)
+         assert guide_count() >= before + 2
+-        for time in range(4175, 5676, 75):
+-            sample(time, 3, offset=12 + min(time - 4175, 1050) / 15)
++        for time in range(4750, 6251, 75):
++            sample(time, 3, offset=12 + min(time - 4750, 1050) / 15)
+         assert page.evaluate("nativeMessages.some(m => m.type === 'compassGuide' && m.distance > 45)")
+         page.evaluate("android('compassFocus', {focused:false})")
+         before = guide_count()
+-        for time in range(5750, 7001, 75):
++        for time in range(6325, 7576, 75):
+             sample(time, 3, offset=82)
+         assert guide_count() == before
+         assert latest('compassTick') is None
+diff --git a/web/tests/test-updates.py b/web/tests/test-updates.py
+index ae260f7..35c610f 100644
+--- a/web/tests/test-updates.py
++++ b/web/tests/test-updates.py
+@@ -103,14 +103,16 @@ try:
+ 
+         embedded = browser.new_context(viewport={'width': 360, 'height': 780})
+         embedded.route('https://**/*', lambda route: route.abort())
+-        download_root = 'https://raw.githubusercontent.com/Taim-7/salah-app/main/updates/'
+-        android = {**installed, 'type': 'appVersion', 'downloadRoot': download_root}
++        android_idle = dict(type='androidUpdate', status='idle', installed=installed['versionName'], canCheck=True)
++        android_new = {**android_idle, 'status': 'available', 'available': new_version}
+         embedded.add_init_script(settings + f"""
++            window.androidRequests = [];
+             window.SalahAndroid = {{
+               postMessage(text) {{
+                 const message = JSON.parse(text);
+-                if (message.type === 'ready') this.onmessage({{ data: {json.dumps(json.dumps(android))} }});
+-                if (message.type === 'openLink') window.downloadedUpdate = message.url;
++                window.androidRequests.push(message.type);
++                if (message.type === 'ready') this.onmessage({{ data: {json.dumps(json.dumps(android_idle))} }});
++                if (message.type === 'updateCheck') this.onmessage({{ data: {json.dumps(json.dumps(android_new))} }});
+               }}
+             }};""")
+         page = embedded.new_page()
+@@ -119,15 +121,14 @@ try:
+         expect(page.locator('#installedVersion')).to_have_text(installed['versionName'])
+         page.locator('#checkUpdates').click()
+         download = page.locator('#downloadUpdate')
+-        address = download_root + release(newer)['apk']
+-        expect(download).to_have_attribute('href', address)
++        expect(download).to_have_text('Download and install')
+         download.click()
+-        assert page.evaluate('window.downloadedUpdate') == address
+-        ReleaseSite.metadata = release(installed)
++        assert page.evaluate("window.androidRequests.at(-1)") == 'updateAction'
++        assert page.evaluate("!window.androidRequests.includes('openLink')")
+         page.locator('#settingsLanguage').select_option('ar')
+         expect(page.locator('#updateTitle')).to_have_text('التحديثات')
+         page.locator('#checkUpdates').click()
+-        expect(page.locator('#updateStatus')).to_have_text('لديك أحدث إصدار.')
++        expect(page.locator('#downloadUpdate')).to_have_text('تنزيل وتثبيت')
+         assert errors == [], errors
+         browser.close()
+ finally:

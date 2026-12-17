@@ -4,7 +4,7 @@ Prayer times, Qibla and a fasting log for the UK and Ireland.
 
 ## Setup
 
-1. **Android:** [Download the signed Salah 1.6.10 APK](updates/Salah-Android-1.6.10.apk) and open it. If Salah is already installed, install over it without uninstalling. This Android-only release is a direct download; it is not listed in the shared website update feed.
+1. **Android:** [Download the signed Salah 1.6.11 APK](updates/Salah-Android-1.6.11.apk) and open it. If Salah is already installed, install over it without uninstalling. Install 1.6.11 by direct download once to enable in-app Android updates.
 2. **iPhone:** [Open Salah](https://taim-7.github.io/salah-app/) in Safari. Use **Share → Add to Home Screen**. After the first visit, the timetable, Qibla and Learn work offline.
 3. **Other devices:** [Open Salah in your browser](https://taim-7.github.io/salah-app/).
 4. In **Settings**, pick a town or allow location access, choose your prayer calculation method, and set your language and sound preferences.
@@ -25,11 +25,11 @@ On iOS 16 or later, touch and hold the Lock Screen, choose Customise and add Scr
 
 ## Updates and Android development
 
-Salah 1.6.10 adds resize-aware Android widgets and silent compass taps throughout a turn, with a distinct vibration and chime when aligned. Its compass chime follows the phone’s media volume, not the prayer sound setting. [Android source changes and tests](android/README.md).
+Salah 1.6.11 keeps resize-aware widgets and adds quicker Qibla guidance clicks, distinct near and exact cues, and automatic recovery after calibration. Compass audio follows the phone’s media volume. [Android source changes and tests](android/README.md).
 
-Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. For Android 1.6.10, use the direct APK link above.
+Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. From Android 1.6.11 onward, choose Download and install when offered, then confirm in Android’s installer.
 
-To publish a release, extract the website ZIP to the root of the Taim-7/salah-app repository. Publish the files in the updates folder along with the rest of the site. Android reads updates/release.json from the main branch and downloads the signed APK listed there.
+To publish a release, extract the website ZIP to the root of the Taim-7/salah-app repository. Publish the files in the updates folder along with the rest of the site. The website still uses `updates/release.json`. Android 1.6.11 and later read `updates/android-release.json` and verify the APK before opening Android’s confirmation screen.
 
 The iPhone prayer widgets calculate times with Salah’s settings and the location saved in the script. The local calculation works offline. If you import the Moonsighting source, the script uses saved or requested times and displays local estimates if it cannot get them. Copy the settings again after changing location or prayer calculation settings. iOS controls when the widget refreshes.
 
@@ -37,4 +37,4 @@ The iPhone prayer widgets calculate times with Salah’s settings and the locati
 
 Dates shows the first and last days of Ramadan, the two Eids, Zakat al-Fitr and other observances with set dates or a defined range. The Hijri dates are estimates. Follow local crescent announcements for observances.
 
-On Android, the Qibla compass gives silent vibration taps as you turn. Taps get closer together near Qibla, followed by a distinct vibration and chime when the heading settles within 2°. Browser feedback depends on the device. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.
+On Android, Qibla guidance clicks and pulses speed up as you turn toward Qibla. The near cue sounds around 5.5° and a distinct cue confirms alignment within 2°. The number shows how far you are off. Hold the phone flat after calibrating so the compass can settle and resume. Browser feedback depends on the device. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.
