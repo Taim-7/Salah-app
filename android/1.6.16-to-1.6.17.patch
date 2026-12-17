@@ -1,0 +1,524 @@
+diff --git a/app/src/main/java/app/salah/prayer/DeviceInputs.java b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+index d1ef779..bd77197 100644
+--- a/app/src/main/java/app/salah/prayer/DeviceInputs.java
++++ b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+@@ -45,7 +45,7 @@ final class DeviceInputs implements SensorEventListener {
+     private long lastUsableHeading, usableSince, lastPlausibleHeading, plausibleSince;
+     private long lastMagneticAgreement, magneticAgreementSince, lastMagneticWitness, previousHeadingAt;
+     private int magneticWitnessCount;
+-    private double gyroDegrees, previousHeading;
++    private double gyroDegrees, previousHeading, lastMagneticAgreementHeading;
+     private double magneticStrength;
+     private boolean compassOn, weakMagnetic, invalidCompassBurst;
+     private final float[] rotation = new float[9];
+@@ -375,10 +375,12 @@ final class DeviceInputs implements SensorEventListener {
+                 || magneticSampleStatus >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
+         if (status == SensorManager.SENSOR_STATUS_UNRELIABLE)
+             healthyMagnetic = magneticSampleStatus >= SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM;
+-        boolean agrees = separateReference && healthyMagnetic && status != SensorManager.SENSOR_STATUS_NO_CONTACT
+-                && plausible && rotation[8] >= FLAT_FOR_ALIGNMENT && magneticHeading != null
+-                && magneticStrength >= 20 && magneticStrength <= 75 && fieldDip != null && Math.abs(fieldDip) < 84
+-                && Math.abs((magneticHeading - heading + 540) % 360 - 180) <= 7;
++        boolean measuredField = fieldStrength != null && fieldDip != null;
++        boolean fieldFits = measuredField && magneticStrength >= 20 && magneticStrength <= 75 && Math.abs(fieldDip) < 84;
++        boolean contradiction = magneticHeading != null && angularDistance(magneticHeading, heading) > 7;
++        boolean unsafePair = !separateReference || !healthyMagnetic || status == SensorManager.SENSOR_STATUS_NO_CONTACT
++                || !plausible || rotation[8] < FLAT_FOR_ALIGNMENT || (measuredField && !fieldFits) || contradiction;
++        boolean agrees = !unsafePair && magneticHeading != null && fieldFits;
+         if (agrees) {
+             if (magneticAgreementSince == 0 || event.timestamp - lastMagneticAgreement > FIELD_PAIR_WHILE_STILL
+                     || lastMagneticSample - lastMagneticWitness > FIELD_PAIR_WHILE_STILL) {
+@@ -387,10 +389,15 @@ final class DeviceInputs implements SensorEventListener {
+             }
+             if (lastMagneticSample > lastMagneticWitness) {
+                 lastMagneticWitness = lastMagneticSample;
++                lastMagneticAgreementHeading = heading;
+                 magneticWitnessCount++;
+             }
+             lastMagneticAgreement = event.timestamp;
+-        } else {
++        } else if (unsafePair || lastMagneticWitness == 0
++                || event.timestamp - lastMagneticWitness > FIELD_PAIR_WHILE_STILL
++                || angularDistance(lastMagneticAgreementHeading, heading) > 2) {
++            // One late pair cannot approve a new request, but it also should
++            // not revoke a fresh, already-corroborated frame in flight.
+             interruptMagneticAgreement();
+         }
+         send.accept(Wire.json("type", "compass", "run", compassRun, "status", "heading",
+@@ -403,6 +410,10 @@ final class DeviceInputs implements SensorEventListener {
+                 "magneticQuality", magneticSampleStatus == UNKNOWN_ACCURACY ? null : magneticSampleStatus));
+     }
+ 
++    private static double angularDistance(double a, double b) {
++        return Math.abs((a - b + 540) % 360 - 180);
++    }
++
+     private double azimuth(float[] matrix, int x, int y) {
+         if (!SensorManager.remapCoordinateSystem(matrix, x, y, screenRotation)) return Double.NaN;
+         SensorManager.getOrientation(screenRotation, orientation);
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index cdf80aa..bf0b190 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -400,7 +400,15 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                     }
+                     break;
+                 case "alignmentHaptic":
+-                    if (freshCompassCue(entry, true)) compassPulse.play(web);
++                    int cueRun = (int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE);
++                    double cueTime = Wire.number(entry, "time", 0, Long.MAX_VALUE);
++                    boolean foreground = resumed && ready && visible && hasWindowFocus();
++                    boolean accepted = foreground && freshCompassCue(entry, true);
++                    if (accepted) compassPulse.play(web);
++                    // Distinguish stale sensor evidence from system mute or a
++                    // missing motor. The latter should never cause retries.
++                    send(Wire.json("type", "alignmentHapticResult", "run", cueRun, "time", cueTime,
++                            "recheck", foreground && !accepted));
+                     break;
+                 case "setLanguage":
+                     scheduler.setLanguage(Wire.choice(entry, "language", "en", "ar"));
+diff --git a/web/app.js b/web/app.js
+index b1da5b3..b7d6d43 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1787,7 +1787,7 @@
+   const androidHeading = native ? SalahCompass.createAndroidHeadingGate() : null;
+   // The visible indicator already waits for a settled reading. Play the
+   // separate lock cue on the same qualified frame, not a second timer later.
+-  const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit) : null;
++  const androidAlignment = native ? SalahCompass.createAndroidArrivalCue(alignmentLimit) : null;
+   const androidAlignmentMark = native ? SalahCompass.createAlignmentIndicator(alignmentLimit) : null;
+   const androidGuide = native ? SalahCompass.createTurnDetents() : null;
+   const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 85) : null;
+@@ -1950,7 +1950,8 @@
+       ? Math.abs(signedTurn(norm360(compassReading.center + magneticVariation), qiblaTarget.bearing)) : difference;
+     const steadyDistance = Math.max(difference, centerDifference);
+     const aligned = native ? androidAlignmentMark.check(compassReading?.time, steadyDistance,
+-      live && canConfirmAlignment, compassReading?.steady, compassReading?.moving) : live && inRange;
++      live && canConfirmAlignment, compassReading?.steady, compassReading?.moving,
++      compassReading?.alignmentReady === true,rawDifference) : live && inRange;
+     if (afterHeading === true && qiblaCheck) qiblaCheck.picture({
+       correction:correction ? 'ready' : variationFailed ? 'unavailable' : 'pending',
+       live, pointerWithin:live && inRange,
+@@ -2068,17 +2069,22 @@
+       const sample = compassReading;
+       const usable = feedbackActive && sample?.portrait && Number.isFinite(sample?.rawHeading);
+       const checkedDistance = usable ? steadyDistance : null;
+-      const arrived = androidAlignment.check(sample?.time, checkedDistance, usable && aligned && sample.steady);
++      const arrived = androidAlignment.check(sample?.time, checkedDistance, usable ? rawDifference : null,
++        usable && canConfirmAlignment, usable && aligned && sample.steady && sample.alignmentReady, cfg.qiblaSound);
+       const close = androidNear.check(sample?.time, checkedDistance !== null && checkedDistance > alignmentLimit
+         ? checkedDistance : null, usable && canConfirmAlignment && (sample.checkedBy === 'reported' || sample.steady));
+       if (!usable || !cfg.qiblaSound) {
+         stopAndroidCues();
+         return;
+       }
++      // Latching an exact arrival must not silence the ordinary turn taps
++      // once a live heading has clearly moved away.
++      const guideAway = !androidAlignment.latched() ||
++        Math.min(checkedDistance,rawDifference) > alignmentLimit + 1;
+       let guideTeeth;
+       if (arrived) {
+         androidGuide.reset();
+-        playCompassChime(alignmentNotes);
++        if (arrived === 'arrival') playCompassChime(alignmentNotes);
+         // Keep the cancellation/overlap windows in sync with CompassPulse.
+         pulseUntil = performance.now() + 288;
+         guideHold = sample.time + 305;
+@@ -2092,7 +2098,7 @@
+         qiblaCheck?.feedback('near-requests');
+         native.send('compassNear', { run:compassRun, time:sample.time, distance:checkedDistance, checkedBy:sample.checkedBy });
+       } else if ((guideTeeth = androidGuide.check(sample.time, sample.rawHeading, rawDifference,
+-        sample.time >= guideHold && !androidAlignment.latched() && rawDifference > alignmentLimit, sample.speed))) {
++        sample.time >= guideHold && guideAway && rawDifference > alignmentLimit, sample.speed))) {
+         // At brisk speed two short teeth are audible; haptics get one clean tap
+         // so a slow actuator cannot turn it into a continuous buzz.
+         compassAudio.chime(guideTeeth === 2 ? twoTeeth : tooth);
+@@ -2215,6 +2221,7 @@
+   let nativeCompassRotation;
+ 
+   function stopAndroidCues() {
++    androidAlignment.cancelRetry();
+     androidGuide.reset();
+     guideHold = -Infinity;
+     if (performance.now() < pulseUntil) native.send('cancelCompassPulse');
+@@ -3065,6 +3072,11 @@
+     document.addEventListener('visibilitychange', showAccessRecovery);
+     native.on('location', trackAndroidPosition);
+     native.on('compass', readAndroidCompass);
++    native.on('alignmentHapticResult', result => {
++      if (result.run === compassRun && qiblaCompassOn && compassFocused && cfg.qiblaSound &&
++          !document.hidden && !$('qiblaPanel').hidden)
++        androidAlignment.acknowledge(result.time, result.recheck);
++    });
+     native.on('compassFocus', message => {
+       const focused = message.focused === true;
+       compassFocused = focused;
+diff --git a/web/build-info.js b/web/build-info.js
+index 63fd6c7..748fb90 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.16","versionCode":35,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.17","versionCode":36,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass.js b/web/compass.js
+index 73f49ed..bd149f5 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -202,6 +202,7 @@
+ 
+   const androidHeadingTimeout = 620;
+   const magneticPairWhileStill = 220;
++  const magneticCarryTurn = 2;
+   const nominalHeadingWindow = 278;
+   const slowHeadingWindow = 555;
+ 
+@@ -358,36 +359,50 @@
+       signal = accumulate(signal, fine);
+       const knownRaw = Number.isFinite(magneticQuality) && magneticQuality >= 2;
+       const goodRaw = knownRaw || (!Number.isFinite(magneticQuality) && !weakMagnetic && quality !== 0);
+-      const expectedField = Number.isFinite(field?.strength) && Number.isFinite(fieldMicrotesla) &&
+-        Math.abs(fieldMicrotesla - field.strength) <= Math.max(5.5, field.strength * .13) &&
+-        Number.isFinite(field?.dip) && Number.isFinite(fieldDip) && Math.abs(fieldDip - field.dip) <= 11;
+-      const eligibleRaw = separateReference === true && quality !== -1 && goodRaw &&
+-        flat && !fieldDoubt && !motionDoubt && !moving && quiet && expectedField;
++      const fieldModel = Number.isFinite(field?.strength) && Number.isFinite(field?.dip);
++      const strengthKnown = Number.isFinite(fieldMicrotesla);
++      const dippingKnown = Number.isFinite(fieldDip);
++      const strengthFits = strengthKnown && fieldModel &&
++        Math.abs(fieldMicrotesla - field.strength) <= Math.max(5.5, field.strength * .13);
++      const dipFits = dippingKnown && fieldModel && Math.abs(fieldDip - field.dip) <= 11;
++      const expectedField = strengthFits && dipFits;
++      const measuredWrongField = fieldModel && ((strengthKnown && !strengthFits) || (dippingKnown && !dipFits));
++      const conflictingPair = disagreement !== null && disagreement > 6.8;
++      const rawUnsafe = separateReference !== true || quality === -1 || !goodRaw || !flat ||
++        fieldDoubt || motionDoubt || !fieldModel || measuredWrongField || conflictingPair;
++      const eligibleRaw = !rawUnsafe && !moving && quiet && expectedField;
+       const freshStamp = Number.isFinite(fieldTime) && fieldTime <= time + 48 &&
+         Math.abs(time - fieldTime) <= magneticPairWhileStill;
+-      const plausiblePair = eligibleRaw && freshStamp && disagreement !== null && disagreement <= 6.8;
+-      // Count genuinely different magnetometer measurements. Rotation reports
+-      // can arrive faster than those measurements or out of phase with them.
+-      // Reusing one fresh field for comparison does not make it a new witness.
+-      const newWitness = plausiblePair && (!magneticSignal || fieldTime > magneticSignal.last);
+-      if (!eligibleRaw || (disagreement !== null && disagreement > 6.8) ||
+-          (magneticSignal && !newWitness && time - magneticSignal.last > magneticPairWhileStill)) magneticSignal = null;
++      const plausiblePair = eligibleRaw && freshStamp && disagreement !== null;
++      // A temporary missing pair or a tiny motion is not contradictory evidence.
++      // It must not add a witness or restart the initial confidence check.
++      const withinConfirmedMotion = prior => !!prior && time - prior.last <= magneticPairWhileStill &&
++        Math.abs(signedTurn(prior.heading, heading)) <= magneticCarryTurn;
++      if (rawUnsafe || (!plausiblePair && !withinConfirmedMotion(magneticSignal))) magneticSignal = null;
+       if (plausiblePair && (!magneticSignal || fieldTime > magneticSignal.last)) {
+         if (!magneticSignal || fieldTime - magneticSignal.last > magneticPairWhileStill)
+-          magneticSignal = { time, arrival, last:fieldTime, count:0, refs:[] };
++          magneticSignal = { time, arrival, last:fieldTime, count:0, refs:[], heading, verified:false };
+         magneticSignal.count++;
+         magneticSignal.last = fieldTime;
++        magneticSignal.heading = heading;
+         magneticSignal.refs.push({ time:fieldTime, heading:magneticNow });
+         while (magneticSignal.refs[0]?.time < time - 820 || magneticSignal.refs.length > 26)
+           magneticSignal.refs.shift();
+       }
+       const referenceOffsets = (magneticSignal?.refs ?? [])
+         .map(row => signedTurn(heading, row.heading)).sort((a, b) => a - b);
+-      const paired = sufficientWindow && referenceOffsets.length >= 3 && centralSpread(referenceOffsets) <= 2.8 &&
++      const recentCentresAgree = referenceOffsets.length >= 3 && centralSpread(referenceOffsets) <= 2.8 &&
+         Math.abs(middle(referenceOffsets) - middle(offsets)) <= 3.2;
+-      const checkedBy = signal?.frames >= 5 && time - signal.time >= 345 && arrival - signal.arrival >= 240 ? 'reported' :
+-        magneticSignal?.count >= 5 && time - magneticSignal.time >= 680 &&
+-          arrival - magneticSignal.arrival >= 505 && paired ? 'magnetic' : null;
++      const magneticReady = plausiblePair && magneticSignal?.count >= 5 && time - magneticSignal.time >= 680 &&
++        arrival - magneticSignal.arrival >= 505 && sufficientWindow && recentCentresAgree;
++      if (magneticReady) magneticSignal.verified = true;
++      const retained = !rawUnsafe && magneticSignal?.verified && withinConfirmedMotion(magneticSignal) &&
++        recentCentresAgree;
++      const reportedReady = signal?.frames >= 5 && time - signal.time >= 345 && arrival - signal.arrival >= 240;
++      const checkedBy = reportedReady ? 'reported' : magneticReady || retained ? 'magnetic' : null;
++      // A brief retained estimate can keep an existing green light stable, but
++      // it cannot create a new green light or qualify a new arrival cue.
++      const alignmentReady = reportedReady || magneticReady;
+       const alignmentHint = checkedBy ? '' : fieldDoubt || (disagreement !== null && disagreement > 6.8)
+         ? 'disagreement' : eligibleRaw ? 'checking' : 'uncertain';
+       if (inspect) inspect({
+@@ -402,7 +417,7 @@
+       if (!visible) return { heading:null, reason:'checking', steady:false, confirmed:false, flatForAlignment:flat };
+ 
+       return { heading:shown, center, rawHeading:heading, steady, moving, flatForAlignment:flat,
+-        speed:yaw ?? turnRate, reason:'', confirmed:checkedBy !== null, checkedBy, alignmentHint, time };
++        speed:yaw ?? turnRate, reason:'', confirmed:checkedBy !== null, alignmentReady, checkedBy, alignmentHint, time };
+     }
+ 
+     reset();
+@@ -418,7 +433,7 @@
+       latest = -Infinity;
+       lit = false;
+     }
+-    function check(time, distance, reliable, steady, moving) {
++    function check(time, distance, reliable, steady, moving, canEnter = reliable, rawDistance = distance) {
+       if (!Number.isFinite(time) || !Number.isFinite(distance) || !reliable) {
+         reset();
+         return false;
+@@ -427,17 +442,17 @@
+       if (time - latest > 300) reset();
+       latest = time;
+       if (lit) {
+-        if (moving || distance > limit + .85) {
++        if (distance > limit + .85 || (moving && Math.max(distance,rawDistance) > limit + 1e-9)) {
+           entering = leaving = null;
+           lit = false;
+-        } else if (!steady || distance > limit + .015) {
++        } else if (moving || !steady || distance > limit + .015) {
+           leaving ??= time;
+-          if (time - leaving >= 230) {
++          if (time - leaving >= (moving ? 145 : 230)) {
+             entering = leaving = null;
+             lit = false;
+           }
+         } else leaving = null;
+-      } else if (!steady || moving || distance > limit + 1e-9) entering = null;
++      } else if (!canEnter || !steady || moving || distance > limit + 1e-9) entering = null;
+       else {
+         entering ??= time;
+         if (time - entering >= 108) lit = true;
+@@ -448,6 +463,57 @@
+     return { check, reset };
+   }
+ 
++  // An arrival is a geometric visit, not every green/amber transition. Only
++  // qualified readings can end it or request the exact cue. A single recheck
++  // of native freshness may recover the haptic, but can never replay the sound.
++  function createAndroidArrivalCue(limit) {
++    let latched, outsideSince, lastTime, lastCue, lastRequest, retry, retried;
++    function cancelRetry() { lastRequest = null; retry = false; }
++    function reset() {
++      latched = retried = false;
++      outsideSince = null;
++      lastTime = lastCue = -Infinity;
++      cancelRetry();
++    }
++    function acknowledge(time, recheck) {
++      if (time !== lastRequest) return;
++      lastRequest = null;
++      retry = recheck === true && !retried;
++    }
++    function check(time, distance, rawDistance, confirmed, ready, enabled) {
++      if (!Number.isFinite(time) || !Number.isFinite(distance) || !Number.isFinite(rawDistance) || !confirmed) {
++        outsideSince = null;
++        return null;
++      }
++      if (time <= lastTime) return null;
++      if (time - lastTime > 240) outsideSince = null;
++      lastTime = time;
++      if (Math.min(distance, rawDistance) > limit + 1) {
++        outsideSince ??= time;
++        if (time - outsideSince >= 400) { latched = false; cancelRetry(); }
++        return null;
++      }
++      outsideSince = null;
++      if (time - lastCue > 320) cancelRetry();
++      if (!enabled || !ready || Math.max(distance, rawDistance) > limit + 1e-9) return null;
++      if (!latched && time - lastCue >= 1500) {
++        latched = true;
++        retried = retry = false;
++        lastCue = lastRequest = time;
++        return 'arrival';
++      }
++      if (latched && retry && !retried && time - lastCue >= 46) {
++        retry = false;
++        retried = true;
++        lastRequest = time;
++        return 'haptic-recheck';
++      }
++      return null;
++    }
++    reset();
++    return { check, acknowledge, cancelRetry, reset, latched:()=>latched };
++  }
++
+   // Angular, not timed: stockpiling skipped teeth would buzz after the hand
+   // stops. A fast sweep coalesces at most two audible teeth per sensor frame
+   // but only one short haptic at a time.
+@@ -496,6 +562,6 @@
+   }
+ 
+   root.SalahCompass = { createAlignmentCue, createGuideCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted,
+-    createAndroidHeadingGate, createAlignmentIndicator, createTurnDetents, androidHeadingTimeout };
++    createAndroidHeadingGate, createAlignmentIndicator, createAndroidArrivalCue, createTurnDetents, androidHeadingTimeout };
+   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahCompass;
+ })(typeof window !== 'undefined' ? window : globalThis);
+diff --git a/web/tests/test-android-alignment-delivery.cjs b/web/tests/test-android-alignment-delivery.cjs
+new file mode 100644
+index 0000000..314b888
+--- /dev/null
++++ b/web/tests/test-android-alignment-delivery.cjs
+@@ -0,0 +1,155 @@
++'use strict';
++const test=require('node:test'),a=require('node:assert/strict'),path=require('node:path');
++const current=path.resolve(process.argv[2]||path.join(__dirname,'..'));
++const baseline=process.argv[3] ? path.resolve(process.argv[3]) : null;
++const api=require(path.join(current,'compass.js'));
++const field={strength:49,dip:67}, target=116;
++function sensor(lib=api) {
++  let t=84_000, rawAt=0, last=undefined;
++  const gate=lib.createAndroidHeadingGate(), mark=lib.createAlignmentIndicator(2);
++  const read=(off=.7,over={},yaw=0,gap=38)=>{
++    t+=gap;
++    gate.recordRotation(-yaw,t-1);
++    const h=(target+off+360)%360;
++    const sample={status:'heading', heading:h, time:t, receivedAt:t+2, portrait:true, level:1, accuracy:null,
++      quality:3, magneticQuality:3, separateReference:true, weakMagnetic:false,
++      fieldTime:t-1,fieldAge:1,fieldMicrotesla:49,fieldDip:67,magneticHeading:h,...over};
++    if(over.reuseWitness){sample.fieldTime=rawAt;sample.fieldAge=t-rawAt;}
++    else rawAt=sample.fieldTime;
++    const row=gate.read(sample,t+5,field);
++    const distance=Number.isFinite(row.heading) ? Math.max(Math.abs(lib.signedTurn(target,row.heading)),
++        Math.abs(lib.signedTurn(target,row.center))) : null;
++    const rawDistance=Number.isFinite(row.rawHeading)?Math.abs(lib.signedTurn(target,row.rawHeading)):null;
++    const lit=mark.check(t,distance,row.confirmed,row.steady,row.moving,row.alignmentReady ?? row.confirmed,rawDistance);
++    return last={row,t,distance,rawDistance,lit};
++  };
++  const hold=(n,off=.7,flags={})=>Array.from({length:n},()=>read(off,flags));
++  return {read,hold,gate,mark,time:()=>t,latest:()=>last};
++}
++
++function minorMotion(lib){
++  const f=sensor(lib),y=[];
++  for(let i=0;i<157;i++){
++    const nudge=[44,91,125].includes(i), missed=[72,111].includes(i);
++    y.push(f.read(.55+Math.sin(i*.37)*.15+(nudge?.28:0),
++      missed?{magneticHeading:null,reuseWitness:true}:{},nudge?10:0));
++  }
++  return y;
++}
++
++test('synthetic mid-session nudges inside one degree no longer reset an established magnetic lock',()=>{
++  const output=minorMotion(api);
++  a(output.slice(34).every(x=>x.row.checkedBy==='magnetic' && x.lit));
++  a(!output[44].row.alignmentReady);
++  a(output[44].row.moving);
++  a(output[72].row.confirmed && !output[72].row.alignmentReady);
++  a(output[72].lit);
++  if(baseline){
++    const old=minorMotion(require(path.join(baseline,'compass.js')));
++    a(old[43].lit&&!old[44].row.confirmed&&!old[44].lit);
++    a(old[90].lit&&!old[91].row.confirmed&&!old[91].lit);
++    a(old[124].lit&&!old[125].row.confirmed&&!old[125].lit);
++  }
++});
++
++test('one missing field comparison can keep an existing lock but cannot create a new lock from cold',()=>{
++  const f=sensor();
++  const read=f.hold(52,.2,{magneticHeading:null});
++  a(read.every(x=>!x.lit&&!x.row.confirmed));
++  a(f.hold(31,.2).at(-1).lit);
++  const single=f.read(.2,{magneticHeading:null,reuseWitness:true});
++  a(single.lit && single.row.confirmed);
++  a(!single.row.alignmentReady);
++  const late=f.hold(7,.2,{magneticHeading:null,reuseWitness:true});
++  a(late[3].lit);a(!late.at(-1).lit&&!late.at(-1).row.confirmed);
++  const recovered=f.hold(31,.2);
++  a(recovered.slice(0,16).every(x=>!x.lit));
++  a(recovered.at(-1).lit);
++});
++
++test('disagreement, wrong local field, tilt, low raw quality, stale packet and source loss revoke immediately',()=>{
++  for(const flags of [
++    {magneticHeading:128},{fieldMicrotesla:68},{fieldDip:48},{level:.915},{quality:-1},{magneticQuality:1},
++    {separateReference:false},{portrait:false},{fieldAge:900,fieldTime:null,magneticHeading:null,fieldDip:66},
++    {receivedAt:90_000+4000}
++  ]){
++    const f=sensor();a(f.hold(32).at(-1).lit);
++    const bad=f.read(.7,flags);
++    if(flags.fieldAge === 900){
++      // A single missing comparison can use the previous witness, not this inconsistent timestamp.
++      a(!bad.row.alignmentReady);a(!f.hold(8,.7,flags).at(-1).lit);
++    } else a(!bad.lit&&!bad.row.confirmed,JSON.stringify({flags,bad}));
++  }
++});
++
++test('a turn outside the exact range drops the green immediately even inside its former visual exit band',()=>{
++  const f=sensor();
++  a(f.hold(32,1.61).at(-1).lit);
++  const first=f.read(2.22,{},13);
++  a(first.rawDistance>2);
++  a(!first.lit);
++  const stable=f.hold(30,2.06);
++  a(stable.slice(-12).every(x=>!x.lit));
++  for(const near of [.1,.2,.6,1.2]){
++    const g=sensor();
++    a(g.hold(35,near).at(-1).lit,near);
++  }
++});
++
++function delivery(limit=2) {
++  const cue=api.createAndroidArrivalCue(limit);
++  let t=32100;
++  return {cue, check({distance=.2,raw=distance,confirmed=true,eligible=true,on=true,gap=38}={}){
++     t+=gap;
++     return [cue.check(t,distance,raw,confirmed,eligible,on),t];
++  }};
++}
++
++test('exact cue is not consumed while muted, first eligible reading delivers, confidence flicker does not replay',()=>{
++  const d=delivery();
++  for(let i=0;i<15;i++)a.equal(d.check({on:false})[0],null);
++  const [signal,t]=d.check();
++  a.equal(signal,'arrival');
++  d.cue.acknowledge(t,false);
++  for(let i=0;i<15;i++)a.equal(d.check({confirmed:false,eligible:false})[0],null);
++  for(let i=0;i<40;i++)a.equal(d.check()[0],null);
++  a(d.cue.latched());
++});
++
++test('temporary native freshness rejection permits one fresh, timely haptic-only retry; never after a hard stop',()=>{
++  const d=delivery();
++  const [first,at]=d.check();a.equal(first,'arrival');
++  d.cue.acknowledge(at,true);
++  a.equal(d.check()[0],null, 'do not immediately hammer the native bridge');
++  const [second,t]=d.check();a.equal(second,'haptic-recheck');
++  d.cue.acknowledge(t,true);
++  for(let i=0;i<25;i++)a.equal(d.check()[0],null);
++  const e=delivery(),[,began]=e.check();
++  e.cue.acknowledge(began,true);
++  e.cue.cancelRetry();
++  a.equal(e.check({gap:120})[0],null);
++  const l=delivery(),[,delayed]=l.check();
++  l.cue.acknowledge(delayed,true);
++  a.equal(l.check({gap:400})[0],null);
++  const muted=delivery(),[,mutedAt]=muted.check();
++  muted.cue.acknowledge(mutedAt,true);
++  a.equal(muted.check({gap:150,on:false})[0],null);
++});
++
++test('only a real, sustained, trustworthy departure rearms exact, and entry is still no more than 2° in both views',()=>{
++  const d=delivery();
++  a.equal(d.check({distance:1.9,raw:2.1})[0],null);
++  const [first,t]=d.check();
++  a.equal(first,'arrival');
++  d.cue.acknowledge(t,false);
++  for(let i=0;i<12;i++)a.equal(d.check({distance:3.6,confirmed:false})[0],null);
++  a(d.cue.latched());
++  for(let i=0;i<5;i++)a.equal(d.check({distance:3.6})[0],null);
++  a(d.cue.latched());
++  for(let i=0;i<10;i++)a.equal(d.check({distance:.2})[0],null);
++  for(let i=0;i<17;i++)a.equal(d.check({distance:6})[0],null);
++  a(!d.cue.latched());
++  a.equal(d.check({distance:2.11})[0],null);
++  a.equal(d.check({distance:.15})[0],'arrival');
++  a.equal(d.check()[0],null);
++});
+diff --git a/web/tests/test-android-compass-stability.cjs b/web/tests/test-android-compass-stability.cjs
+index 1642fa5..1900863 100644
+--- a/web/tests/test-android-compass-stability.cjs
++++ b/web/tests/test-android-compass-stability.cjs
+@@ -115,7 +115,8 @@ test('green hysteresis only delays exit, without allowing entry beyond 2°',()=>
+   a(g.check(750,2.2,true,true,false));a(!g.check(984,2.2,true,true,false));
+   a(!g.check(1000,1.8,true,true,false));
+   a(!g.check(1100,1.8,true,true,false));a(g.check(1110,1.8,true,true,false));
+-  a(!g.check(1160,1.8,true,true,true));
++  a(g.check(1160,1.8,true,true,true,true,1.95)); // A brief movement fully inside 2° keeps existing green.
++  a(!g.check(1180,1.8,true,false,true,true,2.05)); // The same movement outside 2° does not.
+   a(!g.check(1190,1.8,false,true,false));
+ });
+ test('bad jumps, tilt and stale packets still suppress the pointer and green, not just the tone',()=>{
