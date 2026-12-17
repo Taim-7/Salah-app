@@ -1,0 +1,932 @@
+diff --git a/app/src/main/java/app/salah/prayer/CompassPulse.java b/app/src/main/java/app/salah/prayer/CompassPulse.java
+index 7f6464d..525cb40 100644
+--- a/app/src/main/java/app/salah/prayer/CompassPulse.java
++++ b/app/src/main/java/app/salah/prayer/CompassPulse.java
+@@ -11,28 +11,43 @@ import android.os.VibratorManager;
+ import android.provider.Settings;
+ import android.view.View;
+ 
+-/** One short pulse, then a longer one at the second note of the alignment chime. */
++/** Brief compass guidance and a distinctly different one-shot alignment signature. */
+ final class CompassPulse {
+-    private static final long[] PATTERN = {0, 45, 95, 110};
+-    private static final long DURATION = 250;
++    private static final long[] ALIGNMENT_PATTERN = {0, 45, 95, 110};
++    private static final int GUIDE_LENGTH = 32;
++    private static final int ALIGNMENT_LENGTH = 250;
+     private Vibrator active;
+     private long end;
+-    private long lastStarted = -1500;
++    private long lastGuide = -220;
++    private long lastAlignment = -1500;
+ 
+     boolean playing() {
+         return active != null && SystemClock.elapsedRealtime() < end;
+     }
+ 
+-    @SuppressWarnings("deprecation")
++    void guide(View view) {
++        long now = SystemClock.elapsedRealtime();
++        // Secondary safety bound in case the web process submits duplicate requests.
++        if (playing() || now - lastGuide < 220 || now - lastAlignment < ALIGNMENT_LENGTH) return;
++        if (vibrate(view, now, false)) lastGuide = now;
++    }
++
+     void play(View view) {
+         long now = SystemClock.elapsedRealtime();
+-        if (view == null || !view.isHapticFeedbackEnabled() || now - lastStarted < 1500) return;
++        if (now - lastAlignment < 1500) return;
++        stop();  // A guidance tap must not cover the start of the lock pattern.
++        if (vibrate(view, now, true)) lastAlignment = now;
++    }
++
++    @SuppressWarnings("deprecation")
++    private boolean vibrate(View view, long now, boolean aligned) {
++        if (view == null || !view.isHapticFeedbackEnabled()) return false;
+         Context context = view.getContext();
+         try {
+-            // On Android 13+ USAGE_TOUCH respects the user's current touch intensity;
+-            // don't treat the deprecated setting as authoritative on those releases.
++            // Modern Android applies the user's touch intensity to USAGE_TOUCH.
++            // Older Android requires looking up the user's touch preference.
+             if (Build.VERSION.SDK_INT < 33 && Settings.System.getInt(context.getContentResolver(),
+-                    Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return;
++                    Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return false;
+             Vibrator motor;
+             if (Build.VERSION.SDK_INT >= 31) {
+                 VibratorManager manager = context.getSystemService(VibratorManager.class);
+@@ -40,24 +55,34 @@ final class CompassPulse {
+             } else {
+                 motor = context.getSystemService(Vibrator.class);
+             }
+-            if (motor == null || !motor.hasVibrator()) return;
+-            VibrationEffect pattern = VibrationEffect.createWaveform(PATTERN, -1);
++            if (motor == null || !motor.hasVibrator()) return false;
++            VibrationEffect effect = aligned
++                    ? VibrationEffect.createWaveform(ALIGNMENT_PATTERN, -1)
++                    : VibrationEffect.createOneShot(GUIDE_LENGTH,
++                            motor.hasAmplitudeControl() ? 135 : VibrationEffect.DEFAULT_AMPLITUDE);
+             if (Build.VERSION.SDK_INT >= 33) {
+-                motor.vibrate(pattern, new VibrationAttributes.Builder()
++                motor.vibrate(effect, new VibrationAttributes.Builder()
+                         .setUsage(VibrationAttributes.USAGE_TOUCH).build());
+             } else {
+-                motor.vibrate(pattern, new AudioAttributes.Builder()
++                motor.vibrate(effect, new AudioAttributes.Builder()
+                         .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+             }
+             active = motor;
+-            lastStarted = now;
+-            end = now + DURATION;
++            end = now + (aligned ? ALIGNMENT_LENGTH : GUIDE_LENGTH);
++            return true;
+         } catch (RuntimeException ignored) {
+-            // Haptics are optional. Keep the chime and the visual compass working.
++            // No hardware, permission, or service must ever stop the compass.
++            return false;
+         }
+     }
+ 
++    void reset() {
++        stop();
++        lastGuide = -220;
++        lastAlignment = -1500;
++    }
++
+     void stop() {
+         try {
+             if (playing()) active.cancel();
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index 0e1f97c..e8c0f88 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -17,7 +17,6 @@ import android.os.Bundle;
+ import android.provider.Settings;
+ import android.util.Log;
+ import android.view.Gravity;
+-import android.view.HapticFeedbackConstants;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.WindowInsets;
+@@ -203,6 +202,8 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+ 
+             @Override
+             public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
++                inputs.stopCompass();
++                compassPulse.stop();
+                 page = null;
+                 ready = foregroundAudio = false;
+             }
+@@ -302,6 +303,12 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         startExternal(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE), -1);
+     }
+ 
++    private boolean freshCompassCue(JSONObject entry) throws JSONException {
++        return resumed && ready && visible && hasWindowFocus() && inputs.canConfirmCompass(
++                (int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE),
++                Wire.number(entry, "time", 0, Long.MAX_VALUE));
++    }
++
+     private void handleMessage(String data) {
+         String type = "";
+         try {
+@@ -311,6 +318,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+             switch (type) {
+                 case "ready":
+                     ready = true;
++                    send(Wire.json("type", "compassFocus", "focused", resumed && hasWindowFocus()));
+                     send(AppUpdates.installedVersion());
+                     updateAlertStatus();
+                     publishAccess();
+@@ -332,7 +340,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                     inputs.stopLocation();
+                     break;
+                 case "startCompass":
+-                    compassPulse.stop();
++                    compassPulse.reset();
+                     if (visible && hasWindowFocus()) inputs.startCompass((int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE));
+                     break;
+                 case "stopCompass":
+@@ -342,14 +350,13 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                 case "cancelCompassPulse":
+                     compassPulse.stop();
+                     break;
+-                case "compassTick":
+-                    if (visible && hasWindowFocus() && !compassPulse.playing())
+-                        web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
++                case "compassGuide":
++                    if (freshCompassCue(entry) && Wire.number(entry, "distance", 2, 180) > 2) {
++                        compassPulse.guide(web);
++                    }
+                     break;
+                 case "alignmentHaptic":
+-                    if (resumed && ready && visible && hasWindowFocus() && inputs.canConfirmCompass(
+-                            (int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE),
+-                            Wire.number(entry, "time", 0, Long.MAX_VALUE))) compassPulse.play(web);
++                    if (freshCompassCue(entry)) compassPulse.play(web);
+                     break;
+                 case "setLanguage":
+                     scheduler.setLanguage(Wire.choice(entry, "language", "en", "ar"));
+@@ -745,7 +752,10 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         scheduler.refresh();
+         SalahHomeWidgets.refresh(this);
+         updateAlertStatus();
+-        if (ready) send(Wire.json("type", "activity", "visible", true));
++        if (ready) {
++            send(Wire.json("type", "activity", "visible", true));
++            send(Wire.json("type", "compassFocus", "focused", hasWindowFocus()));
++        }
+         publishAccess();
+     }
+ 
+@@ -753,6 +763,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
+         if (!hasFocus) compassPulse.stop();
++        if (ready) send(Wire.json("type", "compassFocus", "focused", resumed && hasFocus));
+         if (hasFocus && visible) {
+             publishAccess();
+             updateAlertStatus();
+@@ -764,6 +775,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     protected void onPause() {
+         resumed = false;
+         compassPulse.stop();
++        if (ready) send(Wire.json("type", "compassFocus", "focused", false));
+         super.onPause();
+     }
+ 
+diff --git a/app/src/main/java/app/salah/prayer/SalahHomeWidgets.java b/app/src/main/java/app/salah/prayer/SalahHomeWidgets.java
+index e4126b6..b0ddda7 100644
+--- a/app/src/main/java/app/salah/prayer/SalahHomeWidgets.java
++++ b/app/src/main/java/app/salah/prayer/SalahHomeWidgets.java
+@@ -96,12 +96,12 @@ public final class SalahHomeWidgets {
+         REMEMBRANCE(Remembrance.class, R.layout.widget_salah_card, size(118, 62),
+                 size(146, 90), size(175, 124), size(218, 148), size(250, 165)),
+         NEXT(NextPrayer.class, R.layout.widget_salah_next, size(110, 52), size(132, 58), size(174, 65),
+-                size(190, 65), size(218, 75)),
++                size(190, 65), size(218, 75), size(218, 96)),
+         COUNTDOWN(PrayerCountdown.class, R.layout.widget_salah_countdown, size(100, 38),
+-                size(138, 38), size(183, 38), size(208, 38)),
+-        TIMETABLE(Timetable.class, R.layout.widget_salah_timetable, size(152, 112), size(210, 120), size(264, 146)),
++                size(138, 38), size(183, 38), size(208, 38), size(190, 72)),
++        TIMETABLE(Timetable.class, R.layout.widget_salah_timetable, size(152, 112), size(210, 120), size(264, 146), size(264, 154)),
+         DASHBOARD(Dashboard.class, R.layout.widget_salah_dashboard, size(182, 112),
+-                size(218, 112), size(218, 144), size(260, 166));
++                size(218, 112), size(218, 144), size(260, 166), size(270, 226));
+ 
+         final Class<? extends Provider> provider;
+         final int layout;
+@@ -205,24 +205,75 @@ public final class SalahHomeWidgets {
+ 
+     private static void update(AppWidgetManager manager, int[] ids, Widget widget,
+                                Function<SizeF, RemoteViews> render) {
+-        if (Build.VERSION.SDK_INT >= 31) {
+-            Map<SizeF, RemoteViews> variants = new LinkedHashMap<>();
+-            for (SizeF space : widget.sizes) variants.put(space, render.apply(space));
+-            manager.updateAppWidget(ids, new RemoteViews(variants));
+-            return;
+-        }
+-        SizeF minimum = widget.sizes[0];
++        // Read each widget's launcher-reported content bounds. A single static size
++        // catalogue cannot represent different One UI grids or independent resizes.
+         for (int id : ids) {
+             Bundle options = manager.getAppWidgetOptions(id);
+-            int width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, (int) minimum.getWidth());
+-            int height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, (int) minimum.getHeight());
+-            manager.updateAppWidget(id, render.apply(size(width, height)));
++            if (options == null) options = Bundle.EMPTY;
++            Map<SizeF, RemoteViews> variants = new LinkedHashMap<>();
++            if (Build.VERSION.SDK_INT >= 31) {
++                for (SizeF available : reportedSizes(options)) variants.put(available, render.apply(available));
++                if (!variants.isEmpty()) {
++                    manager.updateAppWidget(id, new RemoteViews(variants));
++                    continue;
++                }
++            }
++
++            SizeF minimum = widget.sizes[0];
++            int minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH);
++            int minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
++            int maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH);
++            int maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT);
++            if (validBounds(minWidth, minHeight)) {
++                // The narrow width and tall height describe portrait; the wide
++                // width and short height describe landscape. Old hosts may omit max.
++                SizeF portrait = size(minWidth, maxHeight >= minHeight && maxHeight <= 4096 ? maxHeight : minHeight);
++                SizeF landscape = size(maxWidth >= minWidth && maxWidth <= 4096 ? maxWidth : minWidth, minHeight);
++                RemoteViews first = render.apply(portrait);
++                manager.updateAppWidget(id, portrait.equals(landscape) ? first
++                        : new RemoteViews(render.apply(landscape), first));
++            } else if (Build.VERSION.SDK_INT >= 31) {
++                for (SizeF available : widget.sizes) variants.put(available, render.apply(available));
++                manager.updateAppWidget(id, new RemoteViews(variants));
++            } else {
++                manager.updateAppWidget(id, render.apply(minimum));
++            }
+         }
+     }
+ 
++    static List<SizeF> reportedSizes(Bundle options) {
++        if (Build.VERSION.SDK_INT < 31) return Collections.emptyList();
++        try {
++            // API 31 and 32 don't have the typed Bundle accessor.
++            List<?> supplied = options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES);
++            if (supplied == null) return Collections.emptyList();
++            List<SizeF> valid = new ArrayList<>();
++            for (Object entry : supplied) {
++                if (entry instanceof SizeF s && validBounds(s.getWidth(), s.getHeight()) && !valid.contains(s)) valid.add(s);
++                if (valid.size() == 16) break;
++            }
++            return valid;
++        } catch (RuntimeException badOptions) {
++            return Collections.emptyList();
++        }
++    }
++
++    private static boolean validBounds(float width, float height) {
++        return width > 0 && width <= 4096 && height > 0 && height <= 4096;
++    }
++
+     private static RemoteViews styledCard(Context context, Widget widget, SizeF space, int colour, boolean arabic,
+                                           String period, Reading reading) {
+-        int layout = widget == Widget.TIMETABLE && useGrid(space) ? R.layout.widget_salah_grid : widget.layout;
++        int layout = switch (widget) {
++            case NEXT -> space.getWidth() >= 208 && space.getHeight() >= 88
++                    ? R.layout.widget_salah_next_large : widget.layout;
++            case COUNTDOWN -> largeCountdown(space) ? R.layout.widget_salah_countdown_large : widget.layout;
++            case DASHBOARD -> largeDashboard(space) ? R.layout.widget_salah_dashboard_large : widget.layout;
++            case TIMETABLE -> !useGrid(space) ? widget.layout
++                    : space.getWidth() >= 264 && space.getHeight() >= 150
++                    ? R.layout.widget_salah_grid_large : R.layout.widget_salah_grid;
++            default -> widget.layout;
++        };
+         RemoteViews views = new RemoteViews(context.getPackageName(), layout);
+         views.setInt(R.id.widgetPanel, "setColorFilter", colour);
+         views.setInt(R.id.widgetRoot, "setLayoutDirection", arabic ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+@@ -279,10 +330,11 @@ public final class SalahHomeWidgets {
+ 
+     private record RemembranceSize(int primary, int meaning) {
+         static RemembranceSize forSpace(SizeF space, boolean arabic) {
++            boolean roomy = space.getWidth() >= 255 && space.getHeight() >= 172;
+             boolean large = space.getWidth() >= 218 && space.getHeight() >= 148;
+             boolean compact = space.getWidth() < 146 || space.getHeight() < 90;
+-            if (arabic) return new RemembranceSize(compact ? 12 : large ? 24 : space.getWidth() < 175 ? 16 : 19, 0);
+-            return new RemembranceSize(compact ? 11 : large ? 19 : 15, compact ? 0 : large ? 14 : 12);
++            if (arabic) return new RemembranceSize(compact ? 12 : roomy ? 27 : large ? 24 : space.getWidth() < 175 ? 16 : 19, 0);
++            return new RemembranceSize(compact ? 11 : roomy ? 22 : large ? 19 : 15, compact ? 0 : roomy ? 16 : large ? 14 : 12);
+         }
+     }
+ 
+@@ -310,14 +362,20 @@ public final class SalahHomeWidgets {
+         // Two 6dp insets, 16dp title, 3dp gap and 1dp rounding margin.
+         int height = (int) ((space.getHeight() - 32) * metrics.density);
+         List<WidgetReading> fits = new ArrayList<>();
++        List<WidgetReading> translations = new ArrayList<>();
+         for (Reading reading : readings) {
+             int bodyHeight = textHeight(arabic ? reading.arabic : reading.transliteration,
+                     layout.primary, width, metrics, true);
+             if (bodyHeight > height) continue;
+             boolean showMeaning = layout.meaning != 0 && bodyHeight + 4 * metrics.density
+                     + textHeight(reading.translation, layout.meaning, width, metrics, false) <= height;
+-            fits.add(new WidgetReading(reading, showMeaning));
++            WidgetReading entry = new WidgetReading(reading, showMeaning);
++            fits.add(entry);
++            if (showMeaning) translations.add(entry);
+         }
++        // When there is room for both, prefer a complete transliteration and
++        // meaning rather than picking a longer entry whose meaning cannot fit.
++        if (!translations.isEmpty()) fits = translations;
+         if (fits.isEmpty()) return null;
+         int index = (int) Math.floorMod(now / (30 * AlertPlan.MINUTE), (long) fits.size());
+         return fits.get(index);
+@@ -347,7 +405,11 @@ public final class SalahHomeWidgets {
+         visible(views, R.id.widgetRepeat, entry != null && entry.words.repeat > 1);
+         if (entry == null) {
+             sizeText(views, R.id.widgetPrimary, 12);
+-            write(views, R.id.widgetPrimary, label(arabic, "Open Remembrance", "افتح الأذكار"), palette.ink);
++            String open = label(arabic, "Open Remembrance", "افتح الأذكار");
++            String prompt = space.getWidth() < 146 || space.getHeight() < 90
++                    ? label(arabic, "Read dhikr", "اقرأ الأذكار") : open;
++            write(views, R.id.widgetPrimary, prompt, palette.ink);
++            views.setContentDescription(R.id.widgetPrimary, open);
+             return;
+         }
+         Reading reading = entry.words;
+@@ -496,6 +558,10 @@ public final class SalahHomeWidgets {
+         views.setTextColor(R.id.widgetCountdown, palette.accent);
+     }
+ 
++    private static boolean largeCountdown(SizeF space) {
++        return space.getWidth() >= 182 && space.getHeight() >= 70;
++    }
++
+     private static void showCountdown(RemoteViews views, SalahPalette palette, AlertPlan.Event next, long now,
+                                       LocalDate today, ZoneId zone, boolean arabic, SizeF space) {
+         visible(views, R.id.widgetHeading, next != null);
+@@ -506,7 +572,9 @@ public final class SalahHomeWidgets {
+         }
+         String heading = label(arabic, "Until", "حتى");
+         LocalDate date = calendarDate(next.at, zone);
+-        if (space.getWidth() >= 183) {
++        if (largeCountdown(space)) {
++            heading = dateLabel(date, today, arabic, false) + " · " + prayerTime(next.at, next.estimated, zone, arabic);
++        } else if (space.getWidth() >= 183) {
+             heading = today.equals(date) ? prayerTime(next.at, next.estimated, zone, arabic)
+                     : dateLabel(date, today, arabic, false);
+         }
+@@ -582,6 +650,10 @@ public final class SalahHomeWidgets {
+         views.setContentDescription(row.container, (state.isEmpty() ? "" : state + ". ") + title + ", " + time);
+     }
+ 
++    private static boolean largeDashboard(SizeF space) {
++        return space.getWidth() >= 254 && space.getHeight() >= 226;
++    }
++
+     private static void showDashboard(RemoteViews views, SalahPalette palette, LocalDate date, WidgetPrayerTimes today,
+                                       AlertPlan plan, String current, long currentEnd, AlertPlan.Event next, List<AlertPlan.Event> later,
+                                       long now, ZoneId zone, boolean arabic, SizeF space) {
+@@ -593,11 +665,13 @@ public final class SalahHomeWidgets {
+         write(views, R.id.widgetHijri, hijri, palette.muted);
+         visible(views, R.id.widgetHijri, !hijri.isEmpty() && space.getHeight() >= 166);
+         write(views, R.id.widgetFooter,
+-                nowLabel(current, currentEnd, zone, arabic), palette.muted);
++                nowLabel(current, space.getWidth() >= 208 ? currentEnd : 0, zone, arabic), palette.muted);
+         visible(views, R.id.widgetFooter, current != null);
+         visible(views, R.id.widgetTimerGroup, next != null);
+         visible(views, R.id.widgetSecondary, next != null);
+-        boolean showLater = !later.isEmpty() && space.getWidth() >= 218 && space.getHeight() >= 144;
++        boolean showSchedule = largeDashboard(space) && today != null && next != null;
++        if (largeDashboard(space)) visible(views, R.id.widgetDashboardSchedule, showSchedule);
++        boolean showLater = !showSchedule && !later.isEmpty() && space.getWidth() >= 218 && space.getHeight() >= 144;
+         visible(views, R.id.widgetLater, showLater);
+         prayerSymbol(views, R.id.widgetDashboardSymbol, next, palette.accent,
+                 space.getWidth() >= 218 && next != null && calendarDate(next.at, zone).equals(date));
+@@ -611,6 +685,16 @@ public final class SalahHomeWidgets {
+         write(views, R.id.widgetSecondary, when + " · " + AlertLanguage.prayer(next.prayer, arabic), palette.accent);
+         write(views, R.id.widgetTimerLabel, label(arabic, "Time left", "الوقت المتبقي"), palette.muted);
+         setTimer(views, palette, next, now);
++        if (showSchedule) {
++            for (int i = 0; i < ROWS.length; i++) {
++                String key = WidgetPrayerTimes.PRAYERS[i];
++                String title = i == 1 ? label(arabic, "Sunrise", "الشروق") : AlertLanguage.prayer(key, arabic);
++                showPrayerRow(views, ROWS[i], palette, title, prayerTime(today.times[i], today.estimated[i], zone, arabic),
++                        key.equals(current), isUpcomingRow(date, today, i, next),
++                        today.times[i] > 0 && today.times[i] < now, arabic, true);
++            }
++            return;
++        }
+         if (!showLater) return;
+ 
+         views.setInt(R.id.widgetRule, "setColorFilter", palette.muted);
+diff --git a/app/src/main/res/layout/widget_salah_countdown_large.xml b/app/src/main/res/layout/widget_salah_countdown_large.xml
+new file mode 100644
+index 0000000..63c39c6
+--- /dev/null
++++ b/app/src/main/res/layout/widget_salah_countdown_large.xml
+@@ -0,0 +1,26 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/widgetRoot" style="@style/SalahWidgetRoot">
++    <include layout="@layout/widget_salah_background" />
++    <LinearLayout
++        android:layout_width="match_parent" android:layout_height="match_parent"
++        android:paddingHorizontal="12dp" android:paddingVertical="4dp"
++        android:gravity="center" android:orientation="vertical">
++        <LinearLayout
++            android:layout_width="match_parent" android:layout_height="20dp"
++            android:gravity="center_vertical" android:baselineAligned="false">
++            <TextView android:id="@+id/widgetPrimary" style="@style/SalahWidgetTitle"
++                android:layout_width="0dp" android:layout_height="match_parent"
++                android:layout_weight="0.38" android:autoSizeMaxTextSize="18sp"
++                android:text="@string/widget_fajr" />
++            <TextView android:id="@+id/widgetHeading" style="@style/SalahWidgetCaption"
++                android:layout_width="0dp" android:layout_height="match_parent"
++                android:layout_weight="0.62" android:layout_marginStart="4dp"
++                android:gravity="end|center_vertical" android:autoSizeMaxTextSize="14sp"
++                android:text="@string/widget_up_next" />
++        </LinearLayout>
++        <Chronometer
++            android:id="@+id/widgetCountdown" style="@style/SalahWidgetTimer"
++            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
++            android:gravity="center" android:autoSizeMinTextSize="10dp" android:autoSizeMaxTextSize="44sp" />
++    </LinearLayout>
++</FrameLayout>
+diff --git a/app/src/main/res/layout/widget_salah_dashboard_large.xml b/app/src/main/res/layout/widget_salah_dashboard_large.xml
+new file mode 100644
+index 0000000..a06fd4b
+--- /dev/null
++++ b/app/src/main/res/layout/widget_salah_dashboard_large.xml
+@@ -0,0 +1,95 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/widgetRoot" style="@style/SalahWidgetRoot">
++    <include layout="@layout/widget_salah_background" />
++    <ImageView style="@style/SalahWidgetOrnament" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
++        android:gravity="center_vertical" android:orientation="vertical"
++        android:paddingHorizontal="14dp" android:paddingVertical="9dp">
++        <LinearLayout android:layout_width="match_parent" android:layout_height="16dp"
++            android:baselineAligned="false" android:gravity="center_vertical">
++            <TextView android:id="@+id/widgetHeading" style="@style/SalahWidgetCaption"
++                android:layout_width="0dp" android:layout_weight="1.15" android:text="@string/widget_today" />
++            <TextView android:id="@+id/widgetLocation" style="@style/SalahWidgetCaption"
++                android:layout_width="0dp" android:layout_weight="1"
++                android:layout_marginStart="6dp" android:gravity="end|center_vertical" />
++        </LinearLayout>
++        <TextView android:id="@+id/widgetHijri" style="@style/SalahWidgetCaption" android:visibility="gone" />
++        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
++            android:layout_weight="1" android:baselineAligned="false" android:gravity="center_vertical">
++            <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
++                android:layout_weight="1.08" android:orientation="vertical" android:gravity="center_vertical">
++                <LinearLayout android:layout_width="match_parent" android:layout_height="18dp"
++                    android:baselineAligned="false" android:gravity="center_vertical">
++                    <ImageView android:id="@+id/widgetDashboardSymbol" style="@style/SalahWidgetSymbol" />
++                    <TextView android:id="@+id/widgetSecondary" style="@style/SalahWidgetEyebrow"
++                        android:layout_height="match_parent" android:autoSizeMaxTextSize="14sp" />
++                </LinearLayout>
++                <TextView android:id="@+id/widgetPrimary" style="@style/SalahWidgetTime"
++                    android:layout_height="38dp" android:autoSizeMinTextSize="11dp" android:autoSizeMaxTextSize="33sp" />
++            </LinearLayout>
++            <LinearLayout android:id="@+id/widgetTimerGroup"
++                android:layout_width="0dp" android:layout_height="match_parent"
++                android:layout_weight="1" android:layout_marginStart="6dp"
++                android:orientation="vertical" android:gravity="center_vertical">
++                <TextView android:id="@+id/widgetTimerLabel" style="@style/SalahWidgetCaption"
++                    android:layout_height="18dp" android:gravity="end|center_vertical" />
++                <Chronometer android:id="@+id/widgetCountdown" style="@style/SalahWidgetTimer"
++                    android:layout_height="38dp" android:autoSizeMaxTextSize="32sp" />
++            </LinearLayout>
++        </LinearLayout>
++        <TextView android:id="@+id/widgetFooter" style="@style/SalahWidgetCaption" />
++        <LinearLayout android:id="@+id/widgetLater"
++            android:layout_width="match_parent" android:layout_height="wrap_content"
++            android:layout_marginTop="4dp" android:orientation="vertical" android:visibility="gone">
++            <ImageView android:id="@+id/widgetRule" android:layout_width="match_parent"
++                android:layout_height="1dp" android:layout_marginBottom="3dp"
++                android:importantForAccessibility="no" android:scaleType="fitXY"
++                android:alpha="0.24" android:src="@android:color/white" android:tint="#BCCADD" />
++            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++                android:baselineAligned="false">
++                <TextView android:id="@+id/widgetLaterFirst" style="@style/SalahWidgetLater"
++                    android:layout_marginEnd="4dp" />
++                <TextView android:id="@+id/widgetLaterSecond" style="@style/SalahWidgetLater"
++                    android:gravity="end|center_vertical" android:layout_marginStart="4dp" />
++            </LinearLayout>
++        </LinearLayout>
++        <LinearLayout android:id="@+id/widgetDashboardSchedule" android:orientation="vertical"
++            android:layout_width="match_parent" android:layout_height="94dp" android:layout_marginTop="6dp"
++            android:visibility="gone">
++            <LinearLayout style="@style/SalahWidgetGridRow">
++                <LinearLayout android:id="@+id/widgetFajr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetFajrName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_fajr" />
++                    <TextView android:id="@+id/widgetFajrTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetSunrise" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetSunriseName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_sunrise" />
++                    <TextView android:id="@+id/widgetSunriseTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetDhuhr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetDhuhrName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_dhuhr" />
++                    <TextView android:id="@+id/widgetDhuhrTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++            </LinearLayout>
++            <LinearLayout style="@style/SalahWidgetGridRow">
++                <LinearLayout android:id="@+id/widgetAsr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetAsrName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_asr" />
++                    <TextView android:id="@+id/widgetAsrTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetMaghrib" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetMaghribName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_maghrib" />
++                    <TextView android:id="@+id/widgetMaghribTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetIsha" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetIshaName" style="@style/SalahWidgetGridName" android:layout_height="18dp"
++                        android:text="@string/widget_isha" />
++                    <TextView android:id="@+id/widgetIshaTime" style="@style/SalahWidgetGridTime" android:layout_height="25dp" android:autoSizeMaxTextSize="20sp" />
++                </LinearLayout>
++            </LinearLayout>
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/app/src/main/res/layout/widget_salah_grid_large.xml b/app/src/main/res/layout/widget_salah_grid_large.xml
+new file mode 100644
+index 0000000..779d8d4
+--- /dev/null
++++ b/app/src/main/res/layout/widget_salah_grid_large.xml
+@@ -0,0 +1,56 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/widgetRoot" style="@style/SalahWidgetRoot">
++    <include layout="@layout/widget_salah_background" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
++        android:orientation="vertical" android:paddingHorizontal="8dp" android:paddingVertical="7dp">
++        <LinearLayout android:layout_width="match_parent" android:layout_height="17dp"
++            android:paddingHorizontal="5dp" android:baselineAligned="false">
++            <TextView android:id="@+id/widgetHeading" style="@style/SalahWidgetCaption"
++                android:layout_width="0dp" android:layout_weight="1" android:text="@string/widget_today" />
++            <TextView android:id="@+id/widgetGridNext" style="@style/SalahWidgetEyebrow"
++                android:layout_width="0dp" android:layout_weight="1.1" android:gravity="end|center_vertical" />
++        </LinearLayout>
++        <LinearLayout android:id="@+id/widgetPrayerRows" android:orientation="vertical"
++            android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
++            <LinearLayout style="@style/SalahWidgetGridRow">
++                <LinearLayout android:id="@+id/widgetFajr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetFajrName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_fajr" />
++                    <TextView android:id="@+id/widgetFajrTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetSunrise" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetSunriseName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_sunrise" />
++                    <TextView android:id="@+id/widgetSunriseTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetDhuhr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetDhuhrName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_dhuhr" />
++                    <TextView android:id="@+id/widgetDhuhrTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++            </LinearLayout>
++            <LinearLayout style="@style/SalahWidgetGridRow">
++                <LinearLayout android:id="@+id/widgetAsr" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetAsrName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_asr" />
++                    <TextView android:id="@+id/widgetAsrTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetMaghrib" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetMaghribName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_maghrib" />
++                    <TextView android:id="@+id/widgetMaghribTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++                <LinearLayout android:id="@+id/widgetIsha" style="@style/SalahWidgetGridCell">
++                    <TextView android:id="@+id/widgetIshaName" style="@style/SalahWidgetGridName" android:layout_height="21dp" android:autoSizeMaxTextSize="14sp"
++                        android:text="@string/widget_isha" />
++                    <TextView android:id="@+id/widgetIshaTime" style="@style/SalahWidgetGridTime" android:layout_height="28dp" android:autoSizeMaxTextSize="22sp" />
++                </LinearLayout>
++            </LinearLayout>
++        </LinearLayout>
++        <TextView android:id="@+id/widgetFooter" style="@style/SalahWidgetCaption"
++            android:layout_marginHorizontal="5dp" android:layout_height="14dp"
++            android:gravity="center" android:autoSizeMaxTextSize="11sp" android:visibility="gone" />
++        <TextView android:id="@+id/widgetEmpty" style="@style/SalahWidgetCaption"
++            android:layout_height="50dp" android:gravity="center" android:maxLines="2" android:visibility="gone" />
++    </LinearLayout>
++</FrameLayout>
+diff --git a/app/src/main/res/layout/widget_salah_next_large.xml b/app/src/main/res/layout/widget_salah_next_large.xml
+new file mode 100644
+index 0000000..bc19542
+--- /dev/null
++++ b/app/src/main/res/layout/widget_salah_next_large.xml
+@@ -0,0 +1,51 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/widgetRoot" style="@style/SalahWidgetRoot">
++    <include layout="@layout/widget_salah_background" />
++    <ImageView style="@style/SalahWidgetOrnament" />
++    <LinearLayout
++        android:id="@+id/widgetNextCompact"
++        android:layout_width="match_parent" android:layout_height="match_parent"
++        android:gravity="center_vertical" android:orientation="vertical"
++        android:paddingHorizontal="13dp" android:paddingVertical="5dp">
++        <LinearLayout android:layout_width="match_parent" android:layout_height="20dp"
++            android:gravity="center_vertical" android:baselineAligned="false">
++            <ImageView android:id="@+id/widgetCompactSymbol" style="@style/SalahWidgetSymbol" />
++            <TextView android:id="@+id/widgetHeading" style="@style/SalahWidgetEyebrow"
++                android:layout_width="0dp" android:layout_weight="1" android:text="@string/widget_up_next" />
++        </LinearLayout>
++        <LinearLayout android:layout_width="match_parent" android:layout_height="30dp"
++            android:gravity="center_vertical" android:baselineAligned="false">
++            <TextView android:id="@+id/widgetPrimary" style="@style/SalahWidgetTitle"
++                android:layout_width="0dp" android:layout_height="match_parent"
++                android:layout_weight="0.46" android:autoSizeMaxTextSize="25sp" />
++            <TextView android:id="@+id/widgetSecondary" style="@style/SalahWidgetTime"
++                android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="0.54"
++                android:layout_marginStart="3dp" android:gravity="end|center_vertical"
++                android:autoSizeMinTextSize="8dp" android:autoSizeMaxTextSize="24sp" android:visibility="gone" />
++        </LinearLayout>
++        <TextView android:id="@+id/widgetFooter" style="@style/SalahWidgetCaption"
++            android:layout_height="18dp" android:autoSizeMaxTextSize="13sp" android:visibility="gone" />
++    </LinearLayout>
++    <LinearLayout
++        android:id="@+id/widgetNextCompare"
++        android:layout_width="match_parent" android:layout_height="match_parent"
++        android:orientation="horizontal" android:paddingHorizontal="13dp" android:paddingVertical="6dp"
++        android:baselineAligned="false" android:visibility="gone">
++        <LinearLayout style="@style/SalahWidgetCompareColumn">
++            <TextView android:id="@+id/widgetCompareNow" style="@style/SalahWidgetCaption" />
++            <TextView android:id="@+id/widgetCurrentName" style="@style/SalahWidgetCompareName" android:layout_height="30dp" android:autoSizeMaxTextSize="25sp" />
++            <TextView android:id="@+id/widgetCurrentEnd" style="@style/SalahWidgetCompareTime" android:layout_height="21dp" android:autoSizeMaxTextSize="17sp" />
++        </LinearLayout>
++        <ImageView style="@style/SalahWidgetDivider" />
++        <LinearLayout style="@style/SalahWidgetCompareColumn">
++            <LinearLayout android:layout_width="match_parent" android:layout_height="20dp"
++                android:gravity="center_vertical" android:baselineAligned="false">
++                <ImageView android:id="@+id/widgetNextSymbol" style="@style/SalahWidgetSymbol" />
++                <TextView android:id="@+id/widgetCompareNext" style="@style/SalahWidgetEyebrow" />
++            </LinearLayout>
++            <TextView android:id="@+id/widgetCompareName" style="@style/SalahWidgetCompareName" android:layout_height="30dp" android:autoSizeMaxTextSize="25sp" />
++            <TextView android:id="@+id/widgetCompareTime" style="@style/SalahWidgetCompareTime" android:layout_height="21dp" android:autoSizeMaxTextSize="17sp"
++                android:textColor="#B0DAF7" />
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/app/src/main/res/xml/widget_countdown_info.xml b/app/src/main/res/xml/widget_countdown_info.xml
+index ff12884..39e9e9c 100644
+--- a/app/src/main/res/xml/widget_countdown_info.xml
++++ b/app/src/main/res/xml/widget_countdown_info.xml
+@@ -7,8 +7,8 @@
+     android:minHeight="38dp"
+     android:minResizeWidth="100dp"
+     android:minResizeHeight="38dp"
+-    android:maxResizeWidth="222dp"
+-    android:maxResizeHeight="52dp"
++    android:maxResizeWidth="440dp"
++    android:maxResizeHeight="140dp"
+     android:targetCellWidth="2"
+     android:targetCellHeight="1"
+     android:resizeMode="horizontal"
+diff --git a/app/src/main/res/xml/widget_dashboard_info.xml b/app/src/main/res/xml/widget_dashboard_info.xml
+index 9f37d22..6fea471 100644
+--- a/app/src/main/res/xml/widget_dashboard_info.xml
++++ b/app/src/main/res/xml/widget_dashboard_info.xml
+@@ -7,8 +7,8 @@
+     android:minHeight="148dp"
+     android:minResizeWidth="182dp"
+     android:minResizeHeight="112dp"
+-    android:maxResizeWidth="360dp"
+-    android:maxResizeHeight="196dp"
++    android:maxResizeWidth="440dp"
++    android:maxResizeHeight="330dp"
+     android:targetCellWidth="4"
+     android:targetCellHeight="2"
+     android:resizeMode="horizontal|vertical"
+diff --git a/app/src/main/res/xml/widget_next_prayer_info.xml b/app/src/main/res/xml/widget_next_prayer_info.xml
+index a8a2ab7..7322d47 100644
+--- a/app/src/main/res/xml/widget_next_prayer_info.xml
++++ b/app/src/main/res/xml/widget_next_prayer_info.xml
+@@ -7,8 +7,8 @@
+     android:minHeight="65dp"
+     android:minResizeWidth="110dp"
+     android:minResizeHeight="52dp"
+-    android:maxResizeWidth="262dp"
+-    android:maxResizeHeight="112dp"
++    android:maxResizeWidth="440dp"
++    android:maxResizeHeight="175dp"
+     android:targetCellWidth="2"
+     android:targetCellHeight="1"
+     android:resizeMode="horizontal|vertical"
+diff --git a/app/src/main/res/xml/widget_remembrance_info.xml b/app/src/main/res/xml/widget_remembrance_info.xml
+index 5b431ee..b9e8a99 100644
+--- a/app/src/main/res/xml/widget_remembrance_info.xml
++++ b/app/src/main/res/xml/widget_remembrance_info.xml
+@@ -7,8 +7,8 @@
+     android:minHeight="94dp"
+     android:minResizeWidth="118dp"
+     android:minResizeHeight="62dp"
+-    android:maxResizeWidth="320dp"
+-    android:maxResizeHeight="177dp"
++    android:maxResizeWidth="440dp"
++    android:maxResizeHeight="330dp"
+     android:targetCellWidth="2"
+     android:targetCellHeight="2"
+     android:resizeMode="horizontal|vertical"
+diff --git a/app/src/main/res/xml/widget_timetable_info.xml b/app/src/main/res/xml/widget_timetable_info.xml
+index f626572..bbfeab4 100644
+--- a/app/src/main/res/xml/widget_timetable_info.xml
++++ b/app/src/main/res/xml/widget_timetable_info.xml
+@@ -7,8 +7,8 @@
+     android:minHeight="124dp"
+     android:minResizeWidth="152dp"
+     android:minResizeHeight="112dp"
+-    android:maxResizeWidth="360dp"
+-    android:maxResizeHeight="174dp"
++    android:maxResizeWidth="440dp"
++    android:maxResizeHeight="305dp"
+     android:targetCellWidth="3"
+     android:targetCellHeight="2"
+     android:resizeMode="horizontal|vertical"
+diff --git a/web/app.js b/web/app.js
+index 4ea30ed..a96aae0 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1773,7 +1773,8 @@
+   const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
+   const headingFilter = createHeadingFilter(native ? 3 : 5);
+   const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit) : null;
+-  let pulseUntil = -Infinity;
++  const androidGuide = native ? SalahCompass.createGuideCue(alignmentLimit) : null;
++  let pulseUntil = -Infinity, compassFocused = true;
+   let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
+@@ -1785,10 +1786,11 @@
+   let compassIssuesPlayed = new Set();
+   let compassCueDistance = null, compassTickAt = -Infinity;
+   function playCompassChime(notes) {
+-    if (!cfg.qiblaSound) return;
++    if (!cfg.qiblaSound || (native && !compassFocused)) return;
+     if (compassAudio.chime(notes)) return;
+     const run = compassRun;
+-    const stillOnCompass = () => run === compassRun && cfg.qiblaSound && !$('qiblaPanel').hidden && !document.hidden;
++    const stillOnCompass = () => run === compassRun && cfg.qiblaSound && !$('qiblaPanel').hidden &&
++      !document.hidden && (!native || compassFocused);
+     void compassAudioReady?.then(async () => {
+       if (!stillOnCompass() || compassAudio.chime(notes)) return;
+       if (await compassAudio.unlock() && stillOnCompass()) compassAudio.chime(notes);
+@@ -1812,8 +1814,7 @@
+     compassTickAt = now;
+     if (!cfg.qiblaSound) return;
+     compassAudio.chime(compassTickNotes);
+-    if (native) native.send('compassTick');
+-    else navigator.vibrate?.(12);
++    navigator.vibrate?.(12);
+   }
+ 
+   function announceCompassIssue(kind) {
+@@ -1872,6 +1873,11 @@
+       $('qiblaTurnAngle').textContent = '—';
+       alignmentChimed = false;
+       androidAlignment?.reset();
++      androidGuide?.reset();
++      if (native && performance.now() < pulseUntil) {
++        native.send('cancelCompassPulse');
++        pulseUntil = -Infinity;
++      }
+       checkCompassProblem('');
+       return;
+     }
+@@ -1965,8 +1971,7 @@
+     $('qiblaArc').setAttribute('d', difference > alignmentLimit + 1e-9
+       ? 'M160 ' + (160 - radius) + ' A' + radius + ' ' + radius + ' 0 0 ' + (direction < 0 ? 0 : 1) + ' ' + target : '');
+ 
+-    const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden;
+-    cueCompassProgress(feedbackActive ? difference : null);
++    const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden && (!native || compassFocused);
+     if (native) {
+       const sample = compassReading;
+       const usable = feedbackActive && sample.levelKnown && sample.portrait &&
+@@ -1975,13 +1980,19 @@
+         native.send('cancelCompassPulse');
+         pulseUntil = -Infinity;
+       }
+-      if (androidAlignment.check(sample?.time, usable ? difference : null, sample?.steady) && cfg.qiblaSound) {
++      const arrived = androidAlignment.check(sample?.time, usable ? difference : null, sample?.steady);
++      if (!cfg.qiblaSound || !usable) return;
++      if (arrived) {
+         playCompassChime(alignmentNotes);
+         pulseUntil = performance.now() + 250;
+         native.send('alignmentHaptic', { run:compassRun, time:sample.time });
++      } else if (androidGuide.check(sample.time, difference, androidAlignment.latched())) {
++        pulseUntil = performance.now() + 32;
++        native.send('compassGuide', { run:compassRun, time:sample.time, distance:difference });
+       }
+       return;
+     }
++    cueCompassProgress(feedbackActive ? difference : null);
+     if (!validHeading || (live && difference > alignmentLimit + 1)) alignmentChimed = false;
+     if (aligned && compassReading.steady && !alignmentChimed && !$('qiblaPanel').hidden && !document.hidden) {
+       playCompassChime(alignmentNotes);
+@@ -2129,6 +2140,7 @@
+     window.screen.orientation?.removeEventListener('change', screenOrientationHandler);
+     pulseUntil = -Infinity;
+     androidAlignment?.reset();
++    androidGuide?.reset();
+     if (native) {
+       compassAudio.stop();
+       native.send('stopCompass');
+@@ -2227,6 +2239,7 @@
+     if (cfg.qiblaSound) compassAudioReady = compassAudio.unlock();
+     else if (native) {
+       compassAudio.stop();
++      pulseUntil = -Infinity;
+       native.send('cancelCompassPulse');
+     }
+   });
+@@ -2798,6 +2811,13 @@
+     document.addEventListener('visibilitychange', showAccessRecovery);
+     native.on('location', trackAndroidPosition);
+     native.on('compass', readAndroidCompass);
++    native.on('compassFocus', message => {
++      compassFocused = message.focused === true;
++      if (!compassFocused) {
++        compassAudio.stop();
++        pulseUntil = -Infinity;
++      }
++    });
+     native.on('scheduleStatus', status => {
+       if ((status.wake?.playback && !nativeStatus?.wake?.playback) ||
+           (status.adhanPlaying && !nativeStatus?.adhanPlaying)) stopSound();
+diff --git a/web/build-info.js b/web/build-info.js
+index edcfa9e..acc634e 100644
+--- a/web/build-info.js
++++ b/web/build-info.js
+@@ -1 +1 @@
+-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.9","versionCode":28,"applicationId":"app.salah.prayer.ukireland"});
++globalThis.SalahBuild = Object.freeze({"versionName":"1.6.10","versionCode":29,"applicationId":"app.salah.prayer.ukireland"});
+diff --git a/web/compass.js b/web/compass.js
+index e26d309..0dbfc50 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -144,9 +144,28 @@
+       return true;
+     }
+     reset();
++    return { check, reset, latched: () => latched };
++  }
++
++  // These taps are driven by fresh readings, never by a repeating background timer.
++  function createGuideCue(limit) {
++    let lastReading, lastPulse;
++    function reset() { lastReading = lastPulse = -Infinity; }
++    function check(time, distance, aligned) {
++      if (!Number.isFinite(time) || time <= lastReading || !Number.isFinite(distance) ||
++          distance < 0 || distance > 180) return false;
++      lastReading = time;
++      if (aligned || distance <= limit + 1e-9) return false;
++      // A smooth speedup on approach: ~1.55s directly opposite, ~0.37s just before lock.
++      const interval = 225 + 1325 * Math.sqrt(distance / 180);
++      if (time - lastPulse < interval) return false;
++      lastPulse = time;
++      return true;
++    }
++    reset();
+     return { check, reset };
+   }
+ 
+-  root.SalahCompass = { createAlignmentCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted };
++  root.SalahCompass = { createAlignmentCue, createGuideCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted };
+   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahCompass;
+ })(typeof window !== 'undefined' ? window : globalThis);
+diff --git a/web/tests/test-android-access-qibla.py b/web/tests/test-android-access-qibla.py
+index a94d5a6..bcca689 100644
+--- a/web/tests/test-android-access-qibla.py
++++ b/web/tests/test-android-access-qibla.py
+@@ -305,13 +305,20 @@ try:
+         sample(2200, 3, offset=0)
+         expect(dial).to_have_attribute('data-state', 'aligned')
+         expect(page.locator('#qiblaTurnAngle')).to_have_text('0°')
+-        tick_count = lambda: page.evaluate("nativeMessages.filter(m => m.type === 'compassTick').length")
+-        before = tick_count()
+-        sample(2750, 3, offset=12)
+-        sample(3250, 3, offset=7)
+-        assert tick_count() == before + 1
+-        sample(3750, 3, offset=7)
+-        assert tick_count() == before + 1
++        guide_count = lambda: page.evaluate("nativeMessages.filter(m => m.type === 'compassGuide').length")
++        before = guide_count()
++        for time in range(2750, 4101, 75):
++            sample(time, 3, offset=12)
++        assert guide_count() >= before + 2
++        for time in range(4175, 5676, 75):
++            sample(time, 3, offset=12 + min(time - 4175, 1050) / 15)
++        assert page.evaluate("nativeMessages.some(m => m.type === 'compassGuide' && m.distance > 45)")
++        page.evaluate("android('compassFocus', {focused:false})")
++        before = guide_count()
++        for time in range(5750, 7001, 75):
++            sample(time, 3, offset=82)
++        assert guide_count() == before
++        assert latest('compassTick') is None
+         assert not errors, errors
+         browser.close()
+ finally:

@@ -4,7 +4,7 @@ Prayer times, Qibla and a fasting log for the UK and Ireland.
 
 ## Setup
 
-1. **Android:** [Download the signed Salah 1.6.9 APK](updates/Salah-Android-1.6.9.apk) and open it. If Salah 1.6.8 is already installed, install over it without uninstalling. This Android-only release is a direct download; it is not listed in the shared website update feed.
+1. **Android:** [Download the signed Salah 1.6.10 APK](updates/Salah-Android-1.6.10.apk) and open it. If Salah is already installed, install over it without uninstalling. This Android-only release is a direct download; it is not listed in the shared website update feed.
 2. **iPhone:** [Open Salah](https://taim-7.github.io/salah-app/) in Safari. Use **Share → Add to Home Screen**. After the first visit, the timetable, Qibla and Learn work offline.
 3. **Other devices:** [Open Salah in your browser](https://taim-7.github.io/salah-app/).
 4. In **Settings**, pick a town or allow location access, choose your prayer calculation method, and set your language and sound preferences.
@@ -25,9 +25,9 @@ On iOS 16 or later, touch and hold the Lock Screen, choose Customise and add Scr
 
 ## Updates and Android development
 
-Salah 1.6.9 includes the redesigned Android widgets and distinct Qibla vibration. Its compass chime follows the phone’s media volume, not the prayer sound setting. [Android source changes and tests](android/README.md).
+Salah 1.6.10 adds resize-aware Android widgets and silent compass taps throughout a turn, with a distinct vibration and chime when aligned. Its compass chime follows the phone’s media volume, not the prayer sound setting. [Android source changes and tests](android/README.md).
 
-Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. On Android, choose Download update and open the downloaded APK to confirm the installation.
+Under Settings → Updates, you can see the version you are running and check for a newer one. On the website, choose Update website when it appears. For Android 1.6.10, use the direct APK link above.
 
 To publish a release, extract the website ZIP to the root of the Taim-7/salah-app repository. Publish the files in the updates folder along with the rest of the site. Android reads updates/release.json from the main branch and downloads the signed APK listed there.
 
@@ -37,4 +37,4 @@ The iPhone prayer widgets calculate times with Salah’s settings and the locati
 
 Dates shows the first and last days of Ramadan, the two Eids, Zakat al-Fitr and other observances with set dates or a defined range. The Hijri dates are estimates. Follow local crescent announcements for observances.
 
-The Qibla compass makes soft ticks as you turn closer and plays a distinct chime once the heading settles within 2°. Vibration depends on the device and browser. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.
+On Android, the Qibla compass gives silent vibration taps as you turn. Taps get closer together near Qibla, followed by a distinct vibration and chime when the heading settles within 2°. Browser feedback depends on the device. Dimashqiya is included as an offline backup for prayer-time adhan. Scheduled sound in Safari or the iPhone Home Screen app needs Salah to stay visible and the browser to allow audio for the session.
