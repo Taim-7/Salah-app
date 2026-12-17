@@ -1,6 +1,6 @@
 # Salah for Android 1.6.16
 
-Install through **Settings → Check for updates**, or [install the signed APK](Salah-Android-1.6.16.apk) over the current app.
+Install through **Settings → Check for updates**, or [install the signed APK](../updates/Salah-Android-1.6.16.apk) over the current app.
 
 ## If Qibla stays yellow
 
