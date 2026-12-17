@@ -1,0 +1,328 @@
+diff --git a/app/src/main/java/app/salah/prayer/CompassPulse.java b/app/src/main/java/app/salah/prayer/CompassPulse.java
+new file mode 100644
+index 0000000..7f6464d
+--- /dev/null
++++ b/app/src/main/java/app/salah/prayer/CompassPulse.java
+@@ -0,0 +1,70 @@
++package app.salah.prayer;
++
++import android.content.Context;
++import android.media.AudioAttributes;
++import android.os.Build;
++import android.os.SystemClock;
++import android.os.VibrationAttributes;
++import android.os.VibrationEffect;
++import android.os.Vibrator;
++import android.os.VibratorManager;
++import android.provider.Settings;
++import android.view.View;
++
++/** One short pulse, then a longer one at the second note of the alignment chime. */
++final class CompassPulse {
++    private static final long[] PATTERN = {0, 45, 95, 110};
++    private static final long DURATION = 250;
++    private Vibrator active;
++    private long end;
++    private long lastStarted = -1500;
++
++    boolean playing() {
++        return active != null && SystemClock.elapsedRealtime() < end;
++    }
++
++    @SuppressWarnings("deprecation")
++    void play(View view) {
++        long now = SystemClock.elapsedRealtime();
++        if (view == null || !view.isHapticFeedbackEnabled() || now - lastStarted < 1500) return;
++        Context context = view.getContext();
++        try {
++            // On Android 13+ USAGE_TOUCH respects the user's current touch intensity;
++            // don't treat the deprecated setting as authoritative on those releases.
++            if (Build.VERSION.SDK_INT < 33 && Settings.System.getInt(context.getContentResolver(),
++                    Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return;
++            Vibrator motor;
++            if (Build.VERSION.SDK_INT >= 31) {
++                VibratorManager manager = context.getSystemService(VibratorManager.class);
++                motor = manager == null ? null : manager.getDefaultVibrator();
++            } else {
++                motor = context.getSystemService(Vibrator.class);
++            }
++            if (motor == null || !motor.hasVibrator()) return;
++            VibrationEffect pattern = VibrationEffect.createWaveform(PATTERN, -1);
++            if (Build.VERSION.SDK_INT >= 33) {
++                motor.vibrate(pattern, new VibrationAttributes.Builder()
++                        .setUsage(VibrationAttributes.USAGE_TOUCH).build());
++            } else {
++                motor.vibrate(pattern, new AudioAttributes.Builder()
++                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
++                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
++            }
++            active = motor;
++            lastStarted = now;
++            end = now + DURATION;
++        } catch (RuntimeException ignored) {
++            // Haptics are optional. Keep the chime and the visual compass working.
++        }
++    }
++
++    void stop() {
++        try {
++            if (playing()) active.cancel();
++        } catch (RuntimeException ignored) {
++            // Some devices expose a vibrator service without a working actuator.
++        } finally {
++            active = null;
++        }
++    }
++}
+diff --git a/app/src/main/java/app/salah/prayer/DeviceInputs.java b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+index 2c2237c..484d2ab 100644
+--- a/app/src/main/java/app/salah/prayer/DeviceInputs.java
++++ b/app/src/main/java/app/salah/prayer/DeviceInputs.java
+@@ -32,6 +32,7 @@ final class DeviceInputs implements SensorEventListener {
+     private Runnable locationTimeout;
+     private int compassRun;
+     private long lastHeading, lastMotion, lastMagneticSample;
++    private long lastUsableHeading;
+     private double magneticStrength;
+     private boolean compassOn;
+     private final float[] rotation = new float[9];
+@@ -146,7 +147,15 @@ final class DeviceInputs implements SensorEventListener {
+     void stopCompass() {
+         if (compassOn) sensors.unregisterListener(this);
+         compassOn = false;
+-        lastHeading = lastMotion = lastMagneticSample = 0;
++        lastHeading = lastMotion = lastMagneticSample = lastUsableHeading = 0;
++    }
++
++    boolean canConfirmCompass(int run, double sampleMillis) {
++        long now = SystemClock.elapsedRealtimeNanos();
++        double age = now / 1_000_000.0 - sampleMillis;
++        return compassOn && run == compassRun && lastUsableHeading > 0
++                && now >= lastUsableHeading && now - lastUsableHeading <= 750_000_000L
++                && age >= 0 && age <= 750;
+     }
+ 
+     @Override
+@@ -172,6 +181,7 @@ final class DeviceInputs implements SensorEventListener {
+ 
+         if (type != Sensor.TYPE_ROTATION_VECTOR || event.timestamp - lastHeading < 28_000_000L) return;
+         lastHeading = event.timestamp;
++        lastUsableHeading = 0;
+         SensorManager.getRotationMatrixFromVector(rotation, event.values);
+         int display = activity.getWindowManager().getDefaultDisplay().getRotation();
+         int x = SensorManager.AXIS_X;
+@@ -202,6 +212,10 @@ final class DeviceInputs implements SensorEventListener {
+         }
+         if (!Double.isFinite(heading) || !Float.isFinite(rotation[8])) return;
+         boolean portrait = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT;
++        if (portrait && rotation[8] >= Math.cos(Math.toRadians(20))
++                && (accuracy == null || (accuracy >= 0 && accuracy <= 20))) {
++            lastUsableHeading = event.timestamp;
++        }
+         Double recentStrength = lastMagneticSample > 0 && Math.abs(event.timestamp - lastMagneticSample) <= 750_000_000L
+                 ? magneticStrength : null;
+         send.accept(Wire.json("type", "compass", "run", compassRun, "status", "heading",
+diff --git a/app/src/main/java/app/salah/prayer/MainActivity.java b/app/src/main/java/app/salah/prayer/MainActivity.java
+index eb9d506..0e1f97c 100644
+--- a/app/src/main/java/app/salah/prayer/MainActivity.java
++++ b/app/src/main/java/app/salah/prayer/MainActivity.java
+@@ -70,7 +70,8 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     private JavaScriptReplyProxy page;
+     private AlarmScheduler scheduler;
+     private DeviceInputs inputs;
+-    private boolean visible, ready, pagePlanError;
++    private final CompassPulse compassPulse = new CompassPulse();
++    private boolean visible, ready, pagePlanError, resumed;
+     private int availableAccess = -1;
+     private int pendingLocationRun;
+     private boolean pendingNotificationRequest;
+@@ -210,6 +211,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                 inputs.stopLocation();
+                 inputs.stopCompass();
++                compassPulse.stop();
+                 ready = foregroundAudio = false;
+                 page = null;
+                 content.removeView(view);
+@@ -330,17 +332,24 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+                     inputs.stopLocation();
+                     break;
+                 case "startCompass":
++                    compassPulse.stop();
+                     if (visible && hasWindowFocus()) inputs.startCompass((int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE));
+                     break;
+                 case "stopCompass":
+                     inputs.stopCompass();
++                    compassPulse.stop();
++                    break;
++                case "cancelCompassPulse":
++                    compassPulse.stop();
+                     break;
+                 case "compassTick":
+-                    if (visible && hasWindowFocus()) web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
++                    if (visible && hasWindowFocus() && !compassPulse.playing())
++                        web.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                     break;
+                 case "alignmentHaptic":
+-                    if (visible && hasWindowFocus()) web.performHapticFeedback(Build.VERSION.SDK_INT >= 30
+-                            ? HapticFeedbackConstants.CONFIRM : HapticFeedbackConstants.CLOCK_TICK);
++                    if (resumed && ready && visible && hasWindowFocus() && inputs.canConfirmCompass(
++                            (int) Wire.integer(entry, "run", 1, Integer.MAX_VALUE),
++                            Wire.number(entry, "time", 0, Long.MAX_VALUE))) compassPulse.play(web);
+                     break;
+                 case "setLanguage":
+                     scheduler.setLanguage(Wire.choice(entry, "language", "en", "ar"));
+@@ -731,6 +740,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     @Override
+     protected void onResume() {
+         super.onResume();
++        resumed = true;
+         if (web != null) web.onResume();
+         scheduler.refresh();
+         SalahHomeWidgets.refresh(this);
+@@ -742,6 +752,7 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
++        if (!hasFocus) compassPulse.stop();
+         if (hasFocus && visible) {
+             publishAccess();
+             updateAlertStatus();
+@@ -749,8 +760,16 @@ public class MainActivity extends Activity implements AlarmScheduler.VisibleScre
+         }
+     }
+ 
++    @Override
++    protected void onPause() {
++        resumed = false;
++        compassPulse.stop();
++        super.onPause();
++    }
++
+     @Override
+     protected void onStop() {
++        compassPulse.stop();
+         visible = foregroundAudio = false;
+         inputs.stopLocation();
+         inputs.stopCompass();
+diff --git a/web/app.js b/web/app.js
+index 3471937..4612d09 100644
+--- a/web/app.js
++++ b/web/app.js
+@@ -1769,6 +1769,8 @@
+   const androidLevelLimit = Math.cos(20 * Math.PI / 180);
+   const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
+   const headingFilter = createHeadingFilter(native ? 3 : 5);
++  const androidAlignment = native ? SalahCompass.createAlignmentCue(alignmentLimit) : null;
++  let pulseUntil = -Infinity;
+   let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
+   let lastQiblaPlace, qiblaTarget;
+   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
+@@ -1866,6 +1868,7 @@
+     if (!qiblaTarget) {
+       $('qiblaTurnAngle').textContent = '—';
+       alignmentChimed = false;
++      androidAlignment?.reset();
+       checkCompassProblem('');
+       return;
+     }
+@@ -1961,13 +1964,25 @@
+ 
+     const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden;
+     cueCompassProgress(feedbackActive ? difference : null);
++    if (native) {
++      const sample = compassReading;
++      const usable = feedbackActive && sample.levelKnown && sample.portrait &&
++        !sample.tilted && !sample.interfered && !sample.jumped;
++      if (!usable && performance.now() < pulseUntil) {
++        native.send('cancelCompassPulse');
++        pulseUntil = -Infinity;
++      }
++      if (androidAlignment.check(sample?.time, usable ? difference : null, sample?.steady) && cfg.qiblaSound) {
++        playCompassChime(alignmentNotes);
++        pulseUntil = performance.now() + 250;
++        native.send('alignmentHaptic', { run:compassRun, time:sample.time });
++      }
++      return;
++    }
+     if (!validHeading || (live && difference > alignmentLimit + 1)) alignmentChimed = false;
+     if (aligned && compassReading.steady && !alignmentChimed && !$('qiblaPanel').hidden && !document.hidden) {
+       playCompassChime(alignmentNotes);
+-      if (cfg.qiblaSound) {
+-        if (native) native.send('alignmentHaptic');
+-        else navigator.vibrate?.([28, 45, 65]);
+-      }
++      if (cfg.qiblaSound) navigator.vibrate?.([28, 45, 65]);
+       alignmentChimed = true;
+     }
+   }
+@@ -2062,7 +2077,7 @@
+     } else {
+       headingFilter.pause();
+     }
+-    compassReading = { ...filtered, accuracy, portrait, levelKnown, tilted, interfered };
++    compassReading = { ...filtered, time:now, accuracy, portrait, levelKnown, tilted, interfered };
+     headingExpired = false;
+     clearTimeout(headingTimer);
+     headingTimer = setTimeout(() => {
+@@ -2109,6 +2124,8 @@
+     window.removeEventListener('devicemotion', motionHandler);
+     window.removeEventListener('orientationchange', screenOrientationHandler);
+     window.screen.orientation?.removeEventListener('change', screenOrientationHandler);
++    pulseUntil = -Infinity;
++    androidAlignment?.reset();
+     native?.send('stopCompass');
+     qiblaCompassOn = false;
+     compassStarting = false;
+@@ -2202,6 +2219,7 @@
+     cfg.qiblaSound = $('qiblaChime').checked;
+     store();
+     if (cfg.qiblaSound) compassAudioReady = audio.unlock();
++    else native?.send('cancelCompassPulse');
+   });
+ 
+   const fastingLabels = { fasted:'Fasted', due:'Missed', 'made-up':'Made up', 'make-up':'Make-up fast' };
+diff --git a/web/compass.js b/web/compass.js
+index 2bf2df3..e26d309 100644
+--- a/web/compass.js
++++ b/web/compass.js
+@@ -115,6 +115,38 @@
+     return { read, recordRotation, pause, reset };
+   }
+ 
+-  root.SalahCompass = { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted };
++  // A brief wobble, a tilted phone or a dropped sensor sample isn't a new arrival.
++  // The heading filter already requires three consistent samples before entry.
++  function createAlignmentCue(limit) {
++    let latched, outsideSince, lastTime, lastCue;
++    function reset() {
++      latched = false;
++      outsideSince = null;
++      lastTime = lastCue = -Infinity;
++    }
++    function check(time, distance, steady) {
++      if (!Number.isFinite(time) || !Number.isFinite(distance)) {
++        outsideSince = null;
++        return false;
++      }
++      if (time <= lastTime) return false;
++      if (time - lastTime > 350) outsideSince = null;
++      lastTime = time;
++      if (distance > limit + 1) {
++        if (outsideSince === null) outsideSince = time;
++        if (time - outsideSince >= 400) latched = false;
++        return false;
++      }
++      outsideSince = null;
++      if (latched || !steady || distance > limit + 1e-9 || time - lastCue < 1500) return false;
++      latched = true;
++      lastCue = time;
++      return true;
++    }
++    reset();
++    return { check, reset };
++  }
++
++  root.SalahCompass = { createAlignmentCue, createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted };
+   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahCompass;
+ })(typeof window !== 'undefined' ? window : globalThis);
