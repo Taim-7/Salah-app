@@ -2,8 +2,6 @@
 
 Prayer times, Qibla and a fasting log for the UK and Ireland.
 
-Built with help from AI.
-
 ## Setup
 
 1. **Android:** [Download the signed Salah 1.6.17 APK](updates/Salah-Android-1.6.17.apk) and open it. If Salah is already installed, install over it without uninstalling. If you’re already on 1.6.11 or later, you can update from Settings instead.
