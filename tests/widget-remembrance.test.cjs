@@ -9,7 +9,8 @@ const src = fs.readFileSync(file, 'utf8');
 const original = process.argv[2] && fs.readFileSync(process.argv[2], 'utf8');
 const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'remembrance.json')));
 const byId = new Map(catalog.map(entry => [entry.id, entry]));
-const official = 'https://taim-7.github.io/salah-app/';
+const official = 'https://taim-7.github.io/Salah-app/';
+const legacyWebsite = 'https://taim-7.github.io/salah-app/';
 execFileSync(process.execPath, [path.join(__dirname, '../scripts/sync-widget-remembrance.mjs'), '--check']);
 
 class Stack {
@@ -121,6 +122,9 @@ const value = (entry, field, period) => typeof entry[field] === 'string' ? entry
   assert.equal(read(await at('2026-12-12T06:30:00Z')).period, 'evening');
   assert.equal(read(await at('2026-12-12T17:00:00Z')).period, 'evening');
   assert.equal(read(await at('2026-12-12T10:00:00Z',{ saved:null })).period, 'morning');
+  assert.equal((await at('2026-12-12T10:00:00Z',{ saved:null })).url,morning.url);
+  assert.equal((await at('2026-12-12T10:00:00Z',{ saved:{...profile,website:legacyWebsite} })).url,morning.url);
+  assert.equal((await at('2026-12-12T10:00:00Z',{ parameter:'remembrance | ' + legacyWebsite })).url,morning.url);
   assert.equal(read(await at('2026-12-12T10:00:00Z',{ parameter:'remembrance | https://example.org/custom/?lang=ar#old' })).id,read(morning).id);
   assert((await at('2026-12-12T10:00:00Z',{ parameter:'remembrance | https://example.org/custom/?lang=ar#old' })).url.startsWith('https://example.org/custom/?lang=ar#remembrance-morning/'));
   const onlineProfile = { ...profile, activeSource:'moonsighting' };
