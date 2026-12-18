@@ -3,56 +3,27 @@
 // Parameters: next, countdown, timetable, dashboard or remembrance.
 // On iOS 16 or later, select a circle, rectangle or inline widget on the Lock Screen.
 // Optional overrides example: timetable | https://your-site.example/salah/ | ocean | en
+// The filename is retained for existing installations. Replace the code in the same Scriptable script.
+// Remembrance is bundled at build time so the widget never needs to fetch texts.
+// BEGIN GENERATED REMEMBRANCE
 const readings = [
-  {
-    "id": "by-your-power",
-    "period": "both",
-    "ar": {
-      "morning": "اللَّهُمَّ بِكَ أَصْبَحْنَا، وَبِكَ أَمْسَيْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ النُّشُورُ.",
-      "evening": "اللَّهُمَّ بِكَ أَمْسَيْنَا، وَبِكَ أَصْبَحْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ الْمَصِيرُ."
-    },
-    "transliteration": {
-      "morning": "Allaahumma bika asbahnaa, wa bika amsaynaa, wa bika nahyaa, wa bika namootu, wa ilaykan-nushoor.",
-      "evening": "Allaahumma bika amsaynaa, wa bika asbahnaa, wa bika nahyaa, wa bika namootu, wa ilaykal-maseer."
-    },
-    "en": {
-      "morning": "O Allah, by Your power we enter the morning and evening, and by Your power we live and die. To You we will rise again.",
-      "evening": "O Allah, by Your power we enter the evening and the morning, and by Your power we live and die. To You we will return."
-    },
-    "reference": "Al-Adab al-Mufrad 1199",
-    "arReference": "الأدب المفرد ١١٩٩"
-  },
-  {
-    "id": "in-the-name-of-allah",
-    "period": "both",
-    "ar": "بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ، وَهُوَ السَّمِيعُ الْعَلِيمُ.",
-    "transliteration": "Bismillaahil-ladhee laa yadurru ma'a ismihi shay'un fil-ardi wa laa fis-samaa', wa huwas-samee'ul-'aleem.",
-    "en": "In the name of Allah, with whose name nothing on earth or in heaven can cause harm. He hears and knows all things.",
-    "repeat": 3,
-    "reference": "Abu Dawud 5088",
-    "arReference": "أبو داود ٥٠٨٨"
-  },
-  {
-    "id": "glory-and-praise",
-    "period": "both",
-    "ar": "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ.",
-    "transliteration": "Subhaanallaahi wa bihamdih.",
-    "en": "Glory and praise be to Allah.",
-    "repeat": 100,
-    "reference": "Muslim 2692",
-    "arReference": "مسلم ٢٦٩٢"
-  },
-  {
-    "id": "evening-refuge",
-    "period": "evening",
-    "ar": "أَعُوذُ بِكَلِمَاتِ اللَّهِ التَّامَّاتِ مِنْ شَرِّ مَا خَلَقَ.",
-    "transliteration": "A'oodhu bikalimaatillaahit-taammaati min sharri maa khalaq.",
-    "en": "I seek protection in Allah’s perfect words from the evil of what He created.",
-    "repeat": 3,
-    "reference": "Al-Tirmidhi 3604b",
-    "arReference": "الترمذي ٣٦٠٤"
-  }
+  {"id":"sovereignty","period":"both","title":"Asking for the good of the day or night","arTitle":"سؤال خير اليوم أو الليلة","ar":{"morning":"أَصْبَحْنَا وَأَصْبَحَ الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ. رَبِّ أَسْأَلُكَ خَيْرَ مَا فِي هَذَا الْيَوْمِ وَخَيْرَ مَا بَعْدَهُ، وَأَعُوذُ بِكَ مِنْ شَرِّ مَا فِي هَذَا الْيَوْمِ وَشَرِّ مَا بَعْدَهُ. رَبِّ أَعُوذُ بِكَ مِنَ الْكَسَلِ وَسُوءِ الْكِبَرِ. رَبِّ أَعُوذُ بِكَ مِنْ عَذَابٍ فِي النَّارِ وَعَذَابٍ فِي الْقَبْرِ.","evening":"أَمْسَيْنَا وَأَمْسَى الْمُلْكُ لِلَّهِ، وَالْحَمْدُ لِلَّهِ، لَا إِلَهَ إِلَّا اللَّهُ وَحْدَهُ لَا شَرِيكَ لَهُ، لَهُ الْمُلْكُ وَلَهُ الْحَمْدُ وَهُوَ عَلَى كُلِّ شَيْءٍ قَدِيرٌ. رَبِّ أَسْأَلُكَ خَيْرَ مَا فِي هَذِهِ اللَّيْلَةِ وَخَيْرَ مَا بَعْدَهَا، وَأَعُوذُ بِكَ مِنْ شَرِّ مَا فِي هَذِهِ اللَّيْلَةِ وَشَرِّ مَا بَعْدَهَا. رَبِّ أَعُوذُ بِكَ مِنَ الْكَسَلِ وَسُوءِ الْكِبَرِ. رَبِّ أَعُوذُ بِكَ مِنْ عَذَابٍ فِي النَّارِ وَعَذَابٍ فِي الْقَبْرِ."},"transliteration":{"morning":"Asbahnaa wa asbahal-mulku lillaah, wal-hamdu lillaah. Laa ilaaha illallaahu wahdahu laa shareeka lah. Lahul-mulku wa lahul-hamdu, wa huwa 'alaa kulli shay'in qadeer.\n\nRabbi as'aluka khayra maa fee haadhal-yawmi wa khayra maa ba'dah, wa a'oodhu bika min sharri maa fee haadhal-yawmi wa sharri maa ba'dah. Rabbi a'oodhu bika minal-kasali wa soo'il-kibar. Rabbi a'oodhu bika min 'adhaabin fin-naari wa 'adhaabin fil-qabr.","evening":"Amsaynaa wa amsal-mulku lillaah, wal-hamdu lillaah. Laa ilaaha illallaahu wahdahu laa shareeka lah. Lahul-mulku wa lahul-hamdu, wa huwa 'alaa kulli shay'in qadeer.\n\nRabbi as'aluka khayra maa fee haadhihil-laylati wa khayra maa ba'dahaa, wa a'oodhu bika min sharri maa fee haadhihil-laylati wa sharri maa ba'dahaa. Rabbi a'oodhu bika minal-kasali wa soo'il-kibar. Rabbi a'oodhu bika min 'adhaabin fin-naari wa 'adhaabin fil-qabr."},"en":{"morning":"We have entered the morning, and all rule belongs to Allah. All praise belongs to Allah. None deserves worship except Allah alone, without partner. His is all rule and praise, and He has power over everything. My Lord, I ask You for the good in this day and what follows it. I seek Your protection from the evil in this day and what follows it. My Lord, I seek Your protection from laziness and the hardships of old age, and from punishment in the Fire and in the grave.","evening":"We have entered the evening, and all rule belongs to Allah. All praise belongs to Allah. None deserves worship except Allah alone, without partner. His is all rule and praise, and He has power over everything. My Lord, I ask You for the good in this night and what follows it. I seek Your protection from the evil in this night and what follows it. My Lord, I seek Your protection from laziness and the hardships of old age, and from punishment in the Fire and in the grave."},"reference":"Muslim 2723b","arReference":"مسلم ٢٧٢٣"},
+  {"id":"by-your-power","period":"both","title":"Beginning the morning or evening","arTitle":"عند الصباح والمساء","ar":{"morning":"اللَّهُمَّ بِكَ أَصْبَحْنَا، وَبِكَ أَمْسَيْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ النُّشُورُ.","evening":"اللَّهُمَّ بِكَ أَمْسَيْنَا، وَبِكَ أَصْبَحْنَا، وَبِكَ نَحْيَا، وَبِكَ نَمُوتُ، وَإِلَيْكَ الْمَصِيرُ."},"transliteration":{"morning":"Allaahumma bika asbahnaa, wa bika amsaynaa, wa bika nahyaa, wa bika namootu, wa ilaykan-nushoor.","evening":"Allaahumma bika amsaynaa, wa bika asbahnaa, wa bika nahyaa, wa bika namootu, wa ilaykal-maseer."},"en":{"morning":"O Allah, by Your power we enter the morning and evening, and by Your power we live and die. To You we will rise again.","evening":"O Allah, by Your power we enter the evening and the morning, and by Your power we live and die. To You we will return."},"reference":"Al-Adab al-Mufrad 1199","arReference":"الأدب المفرد ١١٩٩"},
+  {"id":"ayat-al-kursi","period":"both","title":"Ayat al-Kursi","arTitle":"آية الكرسي","ar":"اللَّهُ لَا إِلَٰهَ إِلَّا هُوَ الْحَيُّ الْقَيُّومُ ۚ لَا تَأْخُذُهُ سِنَةٌ وَلَا نَوْمٌ ۚ لَهُ مَا فِي السَّمَاوَاتِ وَمَا فِي الْأَرْضِ ۗ مَنْ ذَا الَّذِي يَشْفَعُ عِنْدَهُ إِلَّا بِإِذْنِهِ ۚ يَعْلَمُ مَا بَيْنَ أَيْدِيهِمْ وَمَا خَلْفَهُمْ ۖ وَلَا يُحِيطُونَ بِشَيْءٍ مِنْ عِلْمِهِ إِلَّا بِمَا شَاءَ ۚ وَسِعَ كُرْسِيُّهُ السَّمَاوَاتِ وَالْأَرْضَ ۖ وَلَا يَئُودُهُ حِفْظُهُمَا ۚ وَهُوَ الْعَلِيُّ الْعَظِيمُ.","transliteration":"Allaahu laa ilaaha illaa huwal-hayyul-qayyoom. Laa ta'khudhuhu sinatun wa laa nawm. Lahu maa fis-samaawaati wa maa fil-ard. Man dhal-ladhee yashfa'u 'indahu illaa bi-idhnih. Ya'lamu maa bayna aydeehim wa maa khalfahum, wa laa yuheetoona bi-shay'in min 'ilmihi illaa bimaa shaa'. Wasi'a kursiyyuhus-samaawaati wal-ard. Wa laa ya'ooduhu hifdhuhumaa, wa huwal-'aliyyul-'adheem.","en":"Allah. None deserves worship except Him, the Ever-Living, the One who sustains all. Drowsiness and sleep never overtake Him. All that is in the heavens and the earth belongs to Him. Who can intercede with Him except by His permission? He knows what is before them and behind them. They know only what He wills of His knowledge. His Kursi extends over the heavens and the earth. Guarding them never tires Him. He is the Most High, the Most Great.","reference":"Qur’an 2:255","arReference":"البقرة ٢٥٥"},
+  {"id":"three-surahs","period":"both","title":"Al-Ikhlas, Al-Falaq and An-Nas","arTitle":"الإخلاص والفلق والناس","repeat":3,"ar":"بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nقُلْ هُوَ اللَّهُ أَحَدٌ ۝ اللَّهُ الصَّمَدُ ۝ لَمْ يَلِدْ وَلَمْ يُولَدْ ۝ وَلَمْ يَكُنْ لَهُ كُفُوًا أَحَدٌ.\n\nبِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nقُلْ أَعُوذُ بِرَبِّ الْفَلَقِ ۝ مِنْ شَرِّ مَا خَلَقَ ۝ وَمِنْ شَرِّ غَاسِقٍ إِذَا وَقَبَ ۝ وَمِنْ شَرِّ النَّفَّاثَاتِ فِي الْعُقَدِ ۝ وَمِنْ شَرِّ حَاسِدٍ إِذَا حَسَدَ.\n\nبِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ\nقُلْ أَعُوذُ بِرَبِّ النَّاسِ ۝ مَلِكِ النَّاسِ ۝ إِلَٰهِ النَّاسِ ۝ مِنْ شَرِّ الْوَسْوَاسِ الْخَنَّاسِ ۝ الَّذِي يُوَسْوِسُ فِي صُدُورِ النَّاسِ ۝ مِنَ الْجِنَّةِ وَالنَّاسِ.","transliteration":"Bismillaahir-rahmaanir-raheem.\nQul huwal-laahu ahad. Allaahus-samad. Lam yalid wa lam yoolad. Wa lam yakun lahu kufuwan ahad.\n\nBismillaahir-rahmaanir-raheem.\nQul a'oodhu birabbil-falaq. Min sharri maa khalaq. Wa min sharri ghaasiqin idhaa waqab. Wa min sharrin-naffaathaati fil-'uqad. Wa min sharri haasidin idhaa hasad.\n\nBismillaahir-rahmaanir-raheem.\nQul a'oodhu birabbin-naas. Malikin-naas. Ilaahin-naas. Min sharril-waswaasil-khannaas. Alladhee yuwaswisu fee sudoorin-naas. Minal-jinnati wan-naas.","en":"Al-Ikhlas\nIn the name of Allah, the Most Merciful, the Bestower of mercy.\nSay: He is Allah, One. Allah is the One all creation needs. He has no child and He was not born. There is none equal to Him.\n\nAl-Falaq\nIn the name of Allah, the Most Merciful, the Bestower of mercy.\nSay: I seek refuge in the Lord of daybreak from the evil of what He created, the evil of darkness when it settles, the evil of those who blow on knots, and the evil of the envious when they envy.\n\nAn-Nas\nIn the name of Allah, the Most Merciful, the Bestower of mercy.\nSay: I seek refuge in the Lord of humankind, the King of humankind, the God of humankind, from the evil of the whisperer who withdraws, who whispers in people’s hearts, from among jinn and people.","reference":"Abu Dawud 5082","arReference":"أبو داود ٥٠٨٢"},
+  {"id":"seeking-forgiveness","period":"both","title":"Asking for forgiveness","arTitle":"سيد الاستغفار","ar":"اللَّهُمَّ أَنْتَ رَبِّي، لَا إِلَهَ إِلَّا أَنْتَ، خَلَقْتَنِي وَأَنَا عَبْدُكَ، وَأَنَا عَلَى عَهْدِكَ وَوَعْدِكَ مَا اسْتَطَعْتُ، أَعُوذُ بِكَ مِنْ شَرِّ مَا صَنَعْتُ، أَبُوءُ لَكَ بِنِعْمَتِكَ عَلَيَّ وَأَبُوءُ لَكَ بِذَنْبِي، فَاغْفِرْ لِي، فَإِنَّهُ لَا يَغْفِرُ الذُّنُوبَ إِلَّا أَنْتَ.","transliteration":"Allaahumma anta rabbee, laa ilaaha illaa anta. Khalaqtanee wa ana 'abduka, wa ana 'alaa 'ahdika wa wa'dika mastata'tu. A'oodhu bika min sharri maa sana'tu. Aboo'u laka bini'matika 'alayya wa aboo'u laka bidhanbee. Faghfir lee, fa-innahu laa yaghfirudh-dhunooba illaa anta.","en":"O Allah, You are my Lord. None deserves worship but You. You created me and I am Your servant. I keep to my pledge to You and trust in Your promise as much as I can. I seek Your protection from the evil I have done. I acknowledge Your blessings upon me and admit my sin. Forgive me, for You alone forgive sins.","reference":"Al-Bukhari 6306","arReference":"البخاري ٦٣٠٦"},
+  {"id":"in-the-name-of-allah","period":"both","title":"Asking for protection","arTitle":"ذكر الحفظ","repeat":3,"ar":"بِسْمِ اللَّهِ الَّذِي لَا يَضُرُّ مَعَ اسْمِهِ شَيْءٌ فِي الْأَرْضِ وَلَا فِي السَّمَاءِ، وَهُوَ السَّمِيعُ الْعَلِيمُ.","transliteration":"Bismillaahil-ladhee laa yadurru ma'a ismihi shay'un fil-ardi wa laa fis-samaa', wa huwas-samee'ul-'aleem.","en":"In the name of Allah, with whose name nothing on earth or in heaven can cause harm. He hears and knows all things.","reference":"Abu Dawud 5088","arReference":"أبو داود ٥٠٨٨"},
+  {"id":"wellbeing","period":"both","title":"Asking for good health","arTitle":"سؤال العافية","repeat":3,"ar":"اللَّهُمَّ عَافِنِي فِي بَدَنِي، اللَّهُمَّ عَافِنِي فِي سَمْعِي، اللَّهُمَّ عَافِنِي فِي بَصَرِي، لَا إِلَهَ إِلَّا أَنْتَ.","transliteration":"Allaahumma 'aafinee fee badanee, Allaahumma 'aafinee fee sam'ee, Allaahumma 'aafinee fee basaree, laa ilaaha illaa anta.","en":"O Allah, grant me health in my body, my hearing and my eyesight. None deserves worship except You.","reference":"Abu Dawud 5090","arReference":"أبو داود ٥٠٩٠"},
+  {"id":"glory-and-praise","period":"both","title":"Glorifying and praising Allah","arTitle":"التسبيح والتحميد","repeat":100,"ar":"سُبْحَانَ اللَّهِ وَبِحَمْدِهِ.","transliteration":"Subhaanallaahi wa bihamdih.","en":"Glory and praise be to Allah.","reference":"Muslim 2692","arReference":"مسلم ٢٦٩٢"},
+  {"id":"evening-refuge","period":"evening","title":"Seeking refuge in Allah’s perfect words","arTitle":"الاستعاذة بكلمات الله","repeat":3,"ar":"أَعُوذُ بِكَلِمَاتِ اللَّهِ التَّامَّاتِ مِنْ شَرِّ مَا خَلَقَ.","transliteration":"A'oodhu bikalimaatillaahit-taammaati min sharri maa khalaq.","en":"I seek protection in Allah’s perfect words from the evil of what He created.","reference":"Al-Tirmidhi 3604b","arReference":"الترمذي ٣٦٠٤"},
+  {"id":"refuge-from-myself-and-shaytan","period":"both","title":"Seeking protection from yourself and Shaytan","arTitle":"الاستعاذة من شرّ النفس والشيطان","ar":"اللَّهُمَّ فَاطِرَ السَّمَاوَاتِ وَالْأَرْضِ، عَالِمَ الْغَيْبِ وَالشَّهَادَةِ، رَبَّ كُلِّ شَيْءٍ وَمَلِيكَهُ، أَشْهَدُ أَنْ لَا إِلَهَ إِلَّا أَنْتَ، أَعُوذُ بِكَ مِنْ شَرِّ نَفْسِي وَشَرِّ الشَّيْطَانِ وَشِرْكِهِ.","transliteration":"Allaahumma faatiras-samaawaati wal-ard, 'aalimal-ghaybi wash-shahaadah, rabba kulli shay'in wa maleekah, ash-hadu an laa ilaaha illaa ant, a'oodhu bika min sharri nafsee wa sharrish-shaytaani wa shirkih.","en":"O Allah, Originator of the heavens and earth, Knower of the unseen and the seen, Lord and Sovereign of everything. I testify that none deserves worship but You. I seek Your protection from the evil within myself, from the evil of Shaytan and from his call to associate partners with You.","reference":"Abu Dawud 5067 · Sahih (al-Albani)","arReference":"أبو داود ٥٠٦٧ · صحيح (الألباني)"},
+  {"id":"praise-as-many-as-his-creation","period":"morning","title":"Glorifying Allah as many times as His creation","arTitle":"تسبيح الله عدد خلقه","repeat":3,"ar":"سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، عَدَدَ خَلْقِهِ، وَرِضَا نَفْسِهِ، وَزِنَةَ عَرْشِهِ، وَمِدَادَ كَلِمَاتِهِ.","transliteration":"Subhaanallaahi wa bihamdih, 'adada khalqih, wa ridaa nafsih, wa zinata 'arshih, wa midaada kalimaatih.","en":"Glory and praise be to Allah, as many times as the number of His creatures, as much as pleases Him, as much as the weight of His Throne, and as much as the ink for His words.","reference":"Sahih Muslim 2726a","arReference":"صحيح مسلم ٢٧٢٦"},
+  {"id":"by-your-mercy-i-seek-help","period":"both","title":"Asking for help through Allah’s mercy","arTitle":"الاستغاثة برحمة الله","ar":"يَا حَيُّ يَا قَيُّومُ، بِرَحْمَتِكَ أَسْتَغِيثُ، أَصْلِحْ لِي شَأْنِي كُلَّهُ، وَلَا تَكِلْنِي إِلَى نَفْسِي طَرْفَةَ عَيْنٍ.","transliteration":"Yaa Hayyu yaa Qayyoom, birahmatika astagheeth, aslih lee sha'nee kullah, wa laa takilnee ilaa nafsee tarfata 'ayn.","en":"O Ever-Living, Sustainer of all, by Your mercy I ask for help. Put all my affairs right and do not leave me to myself for even the blink of an eye.","reference":"Al-Nasa’i, Al-Sunan al-Kubra 10405 · Hasan chain (al-Albani)","arReference":"النسائي، السنن الكبرى ١٠٤٠٥ · إسناده حسن (الألباني)"},
+  {"id":"morning-upon-islam","period":"morning","title":"Beginning the morning upon Islam","arTitle":"الإصباح على فطرة الإسلام","ar":"أَصْبَحْنَا عَلَى فِطْرَةِ الْإِسْلَامِ، وَكَلِمَةِ الْإِخْلَاصِ، وَدِينِ نَبِيِّنَا مُحَمَّدٍ، وَمِلَّةِ أَبِينَا إِبْرَاهِيمَ حَنِيفًا مُسْلِمًا، وَمَا كَانَ مِنَ الْمُشْرِكِينَ.","transliteration":"Asbahnaa 'alaa fitratil-Islaam, wa kalimatil-ikhlaas, wa deeni nabiyyinaa Muhammad, wa millati abeenaa Ibraaheema haneefan musliman, wa maa kaana minal-mushrikeen.","en":"We enter the morning upon the natural way of Islam, the declaration that Allah alone deserves worship, the religion of our Prophet Muhammad and the way of our forefather Abraham. He devoted himself to Allah alone as a Muslim and was not among those who worshipped others alongside Him.","reference":"Al-Tabarani, Al-Du‘a 294 · Sahih (al-Albani, Al-Sahihah 2989)","arReference":"الطبراني، الدعاء ٢٩٤ · صحيح (الألباني، الصحيحة ٢٩٨٩)"},
+  {"id":"forgiveness-and-safety","period":"both","title":"Asking for forgiveness and safety","arTitle":"سؤال العفو والعافية","ar":"اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَافِيَةَ فِي الدُّنْيَا وَالْآخِرَةِ. اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي دِينِي وَدُنْيَايَ وَأَهْلِي وَمَالِي. اللَّهُمَّ اسْتُرْ عَوْرَاتِي، وَآمِنْ رَوْعَاتِي. اللَّهُمَّ احْفَظْنِي مِنْ بَيْنِ يَدَيَّ، وَمِنْ خَلْفِي، وَعَنْ يَمِينِي، وَعَنْ شِمَالِي، وَمِنْ فَوْقِي، وَأَعُوذُ بِعَظَمَتِكَ أَنْ أُغْتَالَ مِنْ تَحْتِي.","transliteration":"Allaahumma innee as'alukal-'aafiyata fid-dunyaa wal-aakhirah. Allaahumma innee as'alukal-'afwa wal-'aafiyata fee deenee wa dunyaaya wa ahlee wa maalee. Allaahummastur 'awraatee, wa aamin raw'aatee. Allaahummahfaznee min bayni yadayya, wa min khalfee, wa 'an yameenee, wa 'an shimaalee, wa min fawqee, wa a'oodhu bi'azamatika an ughtaala min tahtee.","en":"O Allah, I ask You for safety in this world and the Hereafter. O Allah, I ask You for forgiveness and safety in my faith, my worldly life, my family and my wealth. O Allah, conceal what should stay private and calm my fears. O Allah, protect me from in front and behind, from my right and left, and from above. I seek refuge in Your greatness from sudden harm from below.","reference":"Abu Dawud 5074","arReference":"أبو داود ٥٠٧٤"}
 ];
+// END GENERATED REMEMBRANCE
+const salahReader = 'https://taim-7.github.io/salah-app/';
 
 (function (root) {
   'use strict';
@@ -885,11 +856,8 @@ function lockTimer(widget, timeline, sample, style, size, centre) {
 }
 
 function renderLockRemembrance(widget, family, day, options, style, now, sample) {
-  const morning = isRemembranceMorning(day, now, sample);
-  const period = morning ? 'morning' : 'evening';
-  const reading = readings.find(entry => entry.id === 'glory-and-praise');
-  const title = morning ? style.tr('Morning dhikr', 'أذكار الصباح') : style.tr('Evening dhikr', 'أذكار المساء');
-  const repeat = '×' + reading.repeat.toLocaleString(style.locale);
+  const { period, reading, title, repeat } = remembranceState(day, options, style, now, sample);
+  const morning = period === 'morning';
 
   if (family === 'accessoryInline') widget.addText(title);
   else if (family === 'accessoryCircular') {
@@ -908,22 +876,18 @@ function renderLockRemembrance(widget, family, day, options, style, now, sample)
     widget.addSpacer();
     const header = row(widget);
     const titleText = () => lockText(header, title, 10, style, { bold:true });
-    const countText = () => lockText(header, repeat, 10, style, { quiet:true });
+    const countText = () => { if (repeat) lockText(header, repeat, 10, style, { quiet:true }); };
     if (style.arabic) countText(); else titleText();
     header.addSpacer();
     if (style.arabic) titleText(); else countText();
     widget.addSpacer(3);
-    lockText(widget, style.arabic ? reading.ar : reading.transliteration,
-      style.arabic ? 15 : 12, style, { bold:true, lines:2 });
-    if (!style.arabic) {
-      widget.addSpacer(2);
-      lockText(widget, reading.en, 10, style, { quiet:true, lines:2 });
-    }
+    lockText(widget, style.arabic ? reading.arTitle : reading.title, style.arabic ? 13 : 12,
+      style, { bold:true, lines:2 });
     widget.addSpacer();
   }
 
   widget.refreshAfterDate = remembranceRefreshAt(day, now);
-  if (options.website) widget.url = options.website + '#remembrance-' + period + '/' + reading.id;
+  widget.url = remembranceUrl(options, period, family === 'accessoryRectangular' ? reading : null);
 }
 
 function renderLockScreen(family, profile, timeline, day, options, sample, now) {
@@ -1024,6 +988,7 @@ function widgetOptions(parameter, profile) {
     mode,
     website: choices.map(widgetWebsite).find(Boolean) || profile?.website || '',
     theme: choices.find(value => Object.hasOwn(widgetColours, value)) || profile?.accent || 'midnight',
+    remembranceZone: profile?.timeZone,
     arabic: (choices.find(value => value === 'en' || value === 'ar') || profile?.language) === 'ar'
   };
 }
@@ -1275,46 +1240,81 @@ function renderPrayer(mode, family, profile, timeline, options, sample) {
   return card;
 }
 
-function isRemembranceMorning(day, now, sample) {
-  const clockMorning = now.getHours() >= 6 && now.getHours() < 15;
-  return sample || (day?.fajr && day?.asr ? now >= day.fajr && now < day.asr : clockMorning);
+function remembranceHour(now, zone) {
+  if (!zone) return now.getHours();
+  const fields = new Intl.DateTimeFormat('en-GB', { timeZone:zone, hour:'numeric', hourCycle:'h23' }).formatToParts(now);
+  return Number(fields.find(part => part.type === 'hour')?.value);
+}
+
+function remembranceState(day, options, style, now, sample) {
+  const zone = options.remembranceZone;
+  const hour = remembranceHour(now, zone);
+  const hasTimes = day?.valid && day.fajr && day.asr && day.fajr < day.asr;
+  const beforeMorning = hasTimes ? now < day.fajr : hour < 6;
+  const morning = sample || (!beforeMorning && (hasTimes ? now < day.asr : hour < 15));
+  const period = morning ? 'morning' : 'evening';
+  // Use the civil date in the saved location; evening remains the same after midnight until Fajr.
+  const key = widgetDateKey(now, zone);
+  const date = Math.floor(Date.parse(key + 'T00:00:00Z') / 86400000) - (beforeMorning ? 1 : 0);
+  const choices = readings.filter(entry => entry.period === period || entry.period === 'both');
+  const slot = date + (morning ? 0 : 5);
+  const reading = sample ? readings.find(entry => entry.id === 'glory-and-praise') :
+    choices[((slot % choices.length) + choices.length) % choices.length];
+  return {
+    period, reading,
+    title: morning ? style.tr('Morning dhikr', 'أذكار الصباح') : style.tr('Evening dhikr', 'أذكار المساء'),
+    repeat: reading.repeat ? '×' + reading.repeat.toLocaleString(style.locale) : ''
+  };
+}
+
+function remembranceUrl(options, period, reading) {
+  return (options.website || salahReader) + '#remembrance-' + period + (reading ? '/' + reading.id : '');
 }
 
 function remembranceRefreshAt(day, now) {
   const halfHour = 30 * 60 * 1000;
-  const rotation = (Math.floor(+now / halfHour) + 1) * halfHour;
+  const check = (Math.floor(+now / halfHour) + 1) * halfHour;
   const boundaries = [day?.fajr, day?.asr].filter(time => time > now);
-  return new Date(Math.min(rotation, ...boundaries));
+  return new Date(Math.min(check, ...boundaries));
 }
 
 function renderRemembrance(family, day, options, sample, now) {
   const style = viewStyle(options, family);
-  const morning = isRemembranceMorning(day, now, sample);
-  const period = morning ? 'morning' : 'evening';
-  const short = readings.find(reading => reading.id === 'glory-and-praise');
-  const choices = readings.filter(reading => (reading.period === 'both' || reading.period === period) &&
-    (style.large || reading === short || (!style.small && reading.id === 'evening-refuge')));
-  const halfHour = 30 * 60 * 1000;
-  const reading = sample ? short : choices[Math.floor(now.getTime() / halfHour) % choices.length];
+  const { period, reading, title, repeat } = remembranceState(day, options, style, now, sample);
   const wording = text => typeof text === 'string' ? text : text[period];
+  const original = wording(reading.ar);
+  const latin = wording(reading.transliteration);
+  const meaning = wording(reading.en);
   const widget = makeCard(style);
-  const title = morning ? style.tr('Morning dhikr','أذكار الصباح') : style.tr('Evening dhikr','أذكار المساء');
-  const repeat = reading.repeat ? '×' + reading.repeat.toLocaleString(style.locale) : '';
   header(widget, title, 'book.closed', repeat, style);
   widget.addSpacer();
   const body = surface(widget, style, { padding:style.small ? 6 : 8, radius:10 });
-  line(body, wording(reading.ar), style.large ? 22 : 16, style.ink, true, { lines:style.large ? 4 : 2 });
-  if (!style.arabic) {
-    body.addSpacer(style.large ? 7 : 3);
-    line(body, wording(reading.transliteration), style.large ? 17 : 12, style.ink, false, { bold:true, lines:style.large ? 5 : 3 });
-    body.addSpacer(style.large ? 7 : 3);
-    line(body, wording(reading.en), style.large ? 14 : 10, style.muted, false, { lines:style.large ? 5 : 2 });
+  // Never display a broken fragment as if it were the complete remembrance.
+  const [arLimit, latinLimit, enLimit] = style.small ? [38, 38, 48] : style.large ? [170, 155, 185] : [78, 72, 95];
+  const textLength = text => Array.from(text.replace(/[ً-ٰٟ]/g, '')).length;
+  const fits = ![original, latin, meaning].some(text => /[\n\r]/.test(text)) && textLength(original) <= arLimit &&
+    (style.arabic || (textLength(latin) <= latinLimit && textLength(meaning) <= enLimit));
+  if (fits) {
+    line(body, original, style.large ? 22 : 16, style.ink, true, { lines:style.large ? 5 : 2 });
+    if (!style.arabic) {
+      body.addSpacer(style.large ? 7 : 3);
+      line(body, latin, style.large ? 17 : 12, style.ink, false, { bold:true, lines:style.large ? 5 : 2 });
+      body.addSpacer(style.large ? 7 : 3);
+      line(body, meaning, style.large ? 14 : 10, style.muted, false, { lines:style.large ? 5 : 2 });
+    }
+  } else {
+    line(body, style.arabic ? reading.arTitle : reading.title, style.large ? 21 : 15,
+      style.ink, style.arabic, { bold:true, lines:3 });
+    body.addSpacer(5);
+    line(body, style.tr('Tap to read the full dhikr', 'اضغط لقراءة الذكر كاملًا'), 10, style.muted, style.arabic, { lines:2 });
   }
   widget.addSpacer();
-  line(widget, sample ? style.tr('Sample','مثال') : style.arabic ? reading.arReference : reading.reference,
-    9, style.accent, style.arabic);
+  if (sample || style.large) {
+    line(widget, sample ? style.tr('Sample','مثال') : style.arabic ? reading.arReference : reading.reference,
+      9, style.accent, style.arabic);
+  }
   widget.refreshAfterDate = remembranceRefreshAt(day, now);
-  if (options.website) widget.url = options.website + '#remembrance-' + period + '/' + reading.id;
+  widget.url = remembranceUrl(options, period, reading);
   return widget;
 }
 

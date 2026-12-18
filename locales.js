@@ -409,6 +409,17 @@ First listed prayer · estimate|أول صلاة في الجدول · تقدير�
 Fixed interval before sunrise|مدة ثابتة قبل الشروق
 Following {place}|الموقع الحالي: {place}
 Forbidden|وقت نهي
+Why some times are forbidden|لماذا نُهي عن الصلاة في هذه الأوقات؟
+The timetable marks estimated times to avoid general voluntary prayers, not times to delay an obligatory prayer.|الأوقات المبيّنة في الجدول تقديرية، ويُجتنب فيها التطوّع المطلق، ولا يُؤخَّر بسببها أداء الفريضة.
+Sunrise and sunset|طلوع الشمس وغروبها
+‘Amr ibn ‘Abasah reported that the Prophet ﷺ told him to pause prayer around sunrise and sunset. At those moments the sun rises or sets between Satan’s horns, and people who worship the sun prostrate to it.|روى عمرو بن عبسة أن النبي ﷺ أمره بالإمساك عن الصلاة عند طلوع الشمس وغروبها؛ فإنها تطلع وتغرب بين قرني شيطان، ويسجد لها من يعبدها حينئذ.
+When the sun is at its highest|عند استواء الشمس
+In the same hadith, the Prophet ﷺ told him to pause just before Dhuhr because Hell is stoked then, and to resume once the sun has passed its highest point.|وفي الحديث نفسه أمره النبي ﷺ بالإمساك عن الصلاة عند استواء الشمس؛ لأن جهنم تُسجَر حينئذ، وأذن له بالصلاة بعد زوالها.
+After praying Fajr or Asr|بعد أداء صلاة الفجر أو العصر
+Abu Sa‘id al-Khudri reported a separate instruction: avoid general voluntary prayer after you have prayed Fajr until sunrise, and after you have prayed Asr until sunset. This starts when you finish the prayer, not when its time first comes in.|روى أبو سعيد الخدري أن النبي ﷺ نهى عن الصلاة بعد أداء الفجر حتى تطلع الشمس، وبعد أداء العصر حتى تغرب. ويبدأ هذا النهي بعد أداء الصلاة، لا بمجرد دخول وقتها، والمقصود هنا التطوّع المطلق.
+Sahih Muslim 827|صحيح مسلم ٨٢٧
+Sahih Muslim 831|صحيح مسلم ٨٣١
+Sahih Muslim 832|صحيح مسلم ٨٣٢
 Forest green|أخضر غابي
 From {time} if you’re able to delay Isha.|من {time} لمن استطاع تأخير العشاء.
 From Qibla|عن القبلة

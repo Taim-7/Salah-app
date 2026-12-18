@@ -1,6 +1,6 @@
 # Android widgets and Qibla feedback
 
-**Latest Android release:** [Salah 1.6.17](Android-1.6.17.md) · [download the signed APK](../updates/Salah-Android-1.6.17.apk). [1.6.16 notes](Android-1.6.16.md) · [1.6.15 notes](Android-1.6.15.md) · [1.6.14 notes](Android-1.6.14.md) · [1.6.12 notes](Android-1.6.12.md). Earlier: [Salah 1.6.11 and the new Android update channel](Android-1.6.11.md). The following section documents the 1.6.10 changes.
+**Latest Android release:** [Salah 1.6.19](Android-1.6.19.md) · [download the signed APK](../updates/Salah-Android-1.6.19.apk). [1.6.17 notes](Android-1.6.17.md) · [1.6.16 notes](Android-1.6.16.md) · [1.6.15 notes](Android-1.6.15.md) · [1.6.14 notes](Android-1.6.14.md) · [1.6.12 notes](Android-1.6.12.md). Earlier: [Salah 1.6.11 and the new Android update channel](Android-1.6.11.md). The following section documents the 1.6.10 changes.
 
 These are source patches for the separate Salah Android project. [Download the signed Android 1.6.10 APK](../updates/Salah-Android-1.6.10.apk). The shared website update feed is unchanged.
 

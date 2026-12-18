@@ -1,1 +1,1 @@
-globalThis.SalahBuild = Object.freeze({"versionName":"1.6.8","versionCode":27,"applicationId":"app.salah.prayer.ukireland"});
+globalThis.SalahBuild = Object.freeze({"versionName":"1.6.19","versionCode":38,"applicationId":"app.salah.prayer.ukireland"});
