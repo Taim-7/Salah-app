@@ -196,6 +196,15 @@ svg { display: block; }
 .study-links { font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
 .study-links summary { color: var(--ink); font-weight: 650; cursor: pointer; min-height: 29px; }
 .study-links p { margin: 6px 0; }
+.forbidden-evidence { padding-block-start: 0; line-height: 1.55; }
+.forbidden-evidence summary { min-height: 44px; padding-block: 11px; }
+.forbidden-evidence ul { padding-inline-start: 1.25rem; margin-block: 10px; }
+.forbidden-evidence li + li { margin-block-start: 8px; }
+.forbidden-evidence strong { color: var(--ink); }
+.forbidden-evidence blockquote { margin: 5px 0 0; color: var(--ink); text-align: start; }
+.forbidden-evidence .forbidden-sources { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.forbidden-sources a { color: var(--accent); min-height: 32px; display: inline-flex; align-items: center; }
+.forbidden-after { border-block-start: 1px solid var(--line); margin-block-start: 8px; padding-block-start: 10px; }
 .primary-button, .secondary-button, .text-button {
   min-height: 39px; padding: 7px 11px; border-radius: 10px; font-size: 13px; font-weight: 670; line-height: 1.3;
 }

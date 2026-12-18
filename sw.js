@@ -2,8 +2,8 @@ importScripts('./build-info.js');
 
 const BASE = new URL(self.registration.scope);
 const PREFIX = 'salah-static:' + BASE.pathname + ':';
-// Keep the corrected web shell separate from the cache of the shipped 1.6.8 APK/PWA.
-const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode + '-web4';
+// Each published web build uses its own offline cache.
+const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode + '-web6';
 const legacyIcons = ['ocean', 'midnight', 'sand', 'slate', 'mihrab', 'minaret', 'compass', 'mat'];
 const palettes = ['forest', 'ocean', 'midnight', 'sand', 'slate'];
 const iconDesigns = ['crescent', 'mihrab', 'minaret', 'compass', 'mat'];
@@ -25,9 +25,7 @@ const index = new URL('./index.html', BASE);
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME)
     .then(cache => cache.addAll(FILES.map(url => new Request(url, { cache: 'reload' }))))
-    // Build 27's app and locale changes are copy only. Existing pages can
-    // continue using the old wording until their next regular navigation.
-    .then(() => SalahBuild.versionCode === 27 ? self.skipWaiting() : undefined));
+    .then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
