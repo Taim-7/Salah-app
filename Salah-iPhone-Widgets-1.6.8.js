@@ -23,7 +23,7 @@ const readings = [
   {"id":"forgiveness-and-safety","period":"both","title":"Asking for forgiveness and safety","arTitle":"سؤال العفو والعافية","ar":"اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَافِيَةَ فِي الدُّنْيَا وَالْآخِرَةِ. اللَّهُمَّ إِنِّي أَسْأَلُكَ الْعَفْوَ وَالْعَافِيَةَ فِي دِينِي وَدُنْيَايَ وَأَهْلِي وَمَالِي. اللَّهُمَّ اسْتُرْ عَوْرَاتِي، وَآمِنْ رَوْعَاتِي. اللَّهُمَّ احْفَظْنِي مِنْ بَيْنِ يَدَيَّ، وَمِنْ خَلْفِي، وَعَنْ يَمِينِي، وَعَنْ شِمَالِي، وَمِنْ فَوْقِي، وَأَعُوذُ بِعَظَمَتِكَ أَنْ أُغْتَالَ مِنْ تَحْتِي.","transliteration":"Allaahumma innee as'alukal-'aafiyata fid-dunyaa wal-aakhirah. Allaahumma innee as'alukal-'afwa wal-'aafiyata fee deenee wa dunyaaya wa ahlee wa maalee. Allaahummastur 'awraatee, wa aamin raw'aatee. Allaahummahfaznee min bayni yadayya, wa min khalfee, wa 'an yameenee, wa 'an shimaalee, wa min fawqee, wa a'oodhu bi'azamatika an ughtaala min tahtee.","en":"O Allah, I ask You for safety in this world and the Hereafter. O Allah, I ask You for forgiveness and safety in my faith, my worldly life, my family and my wealth. O Allah, conceal what should stay private and calm my fears. O Allah, protect me from in front and behind, from my right and left, and from above. I seek refuge in Your greatness from sudden harm from below.","reference":"Abu Dawud 5074","arReference":"أبو داود ٥٠٧٤"}
 ];
 // END GENERATED REMEMBRANCE
-const salahReader = 'https://taim-7.github.io/salah-app/';
+const salahReader = 'https://taim-7.github.io/Salah-app/';
 
 (function (root) {
   'use strict';
@@ -686,6 +686,10 @@ const prayerNames = [
 
 function widgetWebsite(address) {
   const base = typeof address === 'string' ? address.split('#')[0].trim() : '';
+  if (/^https:\/\/taim-7\.github\.io\/salah-app(?:\/?)(?:\?[^\s|]*)?$/i.test(base)) {
+    const query = base.indexOf('?');
+    return salahReader + (query < 0 ? '' : base.slice(query));
+  }
   return /^https:\/\/[a-z0-9.-]+(?::[0-9]+)?(?:[/?][^\s|]*)?$/i.test(base) ? base : '';
 }
 
