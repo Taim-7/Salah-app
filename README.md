@@ -4,7 +4,7 @@ Prayer times, Qibla, daily adhkar and a fasting log for the UK and Ireland. Avai
 
 ## Get started
 
-- **Android:** [Download the signed Salah APK](https://raw.githubusercontent.com/Taim-7/salah-app/main/updates/Salah-Android-1.6.19.apk) and open it. If Salah is already installed, update over it without uninstalling. From version 1.6.11 onward, you can use **Settings → Updates → Download and install**.
+- **Android:** [Download the signed Salah APK](https://github.com/Taim-7/Salah-app/releases/download/v1.6.28/Salah-Android-1.6.28.apk) and open it. If Salah is already installed, update over it without uninstalling. From version 1.6.11 onward, you can use **Settings → Updates → Download and install**.
 - **iPhone:** [Open Salah in Safari](https://taim-7.github.io/Salah-app/), then tap **Share → Add to Home Screen**. The timetable and readings work offline after the first visit. For scheduled audio, keep Salah open and visible.
 - **Other devices:** [Open Salah in your browser](https://taim-7.github.io/Salah-app/).
 
