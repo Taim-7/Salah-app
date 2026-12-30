@@ -5,9 +5,9 @@
   let nativeReady = false, nativeVisible = true;
   const defaults = {
     useDeviceLocation: true, permissionSetupDone: false, method: '15-13', fajrAngle: 15, ishaAngle: 13,
-    ishaLimit: 'half', highLatRule: 'seventh',
-    activeSource: 'angles', soundChoice: 'adhan-abu-bakr', soundVolume: 40,
-    reminderLead: 15, reminderEnabled: true, soundRepeat: false, qiblaSound: true,
+    ishaLimit: 'half', highLatRule: 'tayba',
+    activeSource: 'hybrid-red', soundChoice: 'adhan-abu-bakr', soundVolume: 40,
+    reminderLead: 15, reminderEnabled: true, endReminderEnabled:true, soundRepeat: false, qiblaSound: true,
     fastingView: 'week', language: 'en', layout: 'timeline', accent: 'midnight', iconChoice: 'minaret'
   };
   const names = [
@@ -64,24 +64,33 @@
   };
   function loadConfig() {
     try {
-      const raw = JSON.parse(localStorage.getItem('salah-config') || '{}');
+      const candidate = JSON.parse(localStorage.getItem('salah-config') || '{}');
+      const raw = candidate && typeof candidate==='object' && !Array.isArray(candidate) ? candidate : {};
+      const existing = Object.keys(raw).length > 0;
       const c = { ...defaults, accent:launchAccent, iconChoice:launchIcon, ...raw };
+      // Every existing profile is treated as potentially intentional. Previous versions
+      // saved the same fields for a default and an explicit choice; do not overwrite either.
+      if(existing && !Object.hasOwn(raw,'activeSource')) c.activeSource='angles';
+      if(existing && !Object.hasOwn(raw,'highLatRule')) c.highLatRule='seventh';
       if (!raw.version4) {
-        if (raw.method === '12-12') c.method = '15-13';
         if (raw.soundChoice === 'soft') c.soundChoice = 'adhan';
       }
       if (!raw.version6 && c.soundChoice === 'adhan') c.soundChoice = 'soft';
       if (!raw.audioDefaultV13 && c.soundChoice === 'soft') c.soundChoice = 'adhan-abu-bakr';
       c.audioDefaultV13 = true;
       c.version7 = true; c.version6 = true; c.version5 = true; c.version4 = true;
-      if (!['12-12', '15-13', '18-17', 'custom'].includes(c.method)) c.method = defaults.method;
+      if (c.method==='12-12'||c.method==='18-17') {
+        [c.fajrAngle,c.ishaAngle]=c.method.split('-').map(Number);
+        c.migratedPreset=c.method; c.method='custom';
+      }
+      if (!['15-13','custom'].includes(c.method)) c.method=defaults.method;
       delete c.ishaPreference;
       if (!['half', 'third', 'half-necessity'].includes(c.ishaLimit)) c.ishaLimit = defaults.ishaLimit;
       delete c.asrShadow;
       delete c.showBuffers;
       delete c.magneticDeclination;
       if (c.activeSource === 'tayba-white') c.activeSource = 'tayba';
-      if (!['angles', 'tayba', 'moonsighting'].includes(c.activeSource)) c.activeSource = 'angles';
+      if (!['angles', 'tayba', 'moonsighting','hybrid-red'].includes(c.activeSource)) c.activeSource = existing ? 'angles' : defaults.activeSource;
       if (raw.fajrSoundChoice === 'adhan-fajr-abu-bakr' && c.soundChoice === 'soft') c.soundChoice = 'adhan-fajr-abu-bakr';
       if (c.soundChoice === 'adhan-thabet') c.soundChoice = defaults.soundChoice;
       if (!['soft','bell','custom','off','adhan-abu-bakr','adhan-fajr-abu-bakr','adhan-damascus'].includes(c.soundChoice)) c.soundChoice = 'soft';
@@ -91,6 +100,7 @@
       const lead = Number(raw.reminderLead ?? raw.calendarLead);
       c.reminderLead = reminderLeads.includes(lead) ? lead : defaults.reminderLead;
       c.reminderEnabled = c.reminderEnabled !== false;
+      c.endReminderEnabled = c.endReminderEnabled !== false;
       delete c.firstThirdReminder;
       delete c.qiblaHaptic;
       c.qiblaSound = c.qiblaSound !== false;
@@ -127,18 +137,16 @@
   const { t:translate, uiLocale, isArabic } = SalahLocale.start(cfg.language);
   SalahLearn.init(isArabic);
   SalahRemembrance.init(translate, isArabic, uiLocale);
-  window.SalahUpdates?.init(translate, native);
+  if (native) SalahAndroidUpdates.init(native, isArabic);
+  else window.SalahUpdates?.init(translate, null);
   const store = () => {
-    let saved = false;
-    try {
-      localStorage.setItem('salah-config', JSON.stringify(cfg));
-      saved = true;
-    } catch {}
+    try { localStorage.setItem('salah-config', JSON.stringify(cfg)); } catch {}
     if (nativeReady) queueMicrotask(checkPrayerReminders);
-    return saved;
   };
   if (Object.hasOwn(palettes, paletteQuery) || Object.hasOwn(palettes, iconQuery) || Object.hasOwn(iconDesigns, iconQuery)) store();
   const anglePair = () => SalahTimetable.angles(cfg);
+  const hybridSelected = () => cfg.activeSource==='hybrid-red';
+  const providerSelected = () => cfg.activeSource==='moonsighting'||hybridSelected();
   let currentPlace = null;
   const todayKey = () => dateParts(new Date(), currentPlace?.timeZone);
 
@@ -172,8 +180,88 @@
   const canUseLocation = !!native || (window.isSecureContext && !!navigator.geolocation);
   let geoWatch = null, geoRun = 0, locationIssue = '';
   let trackingDenied = false, requestingLaunchMotion = false;
-  let scheduledPlace, movementCandidate;
+  let scheduledPlace, movementCandidate, lastWebFix = 0;
   const comparisonOpen = () => $('comparisonPanel').open && !$('settingsDialog').hidden;
+
+  // Incident diagnostics are memory-only. Only named counters and fixed categories enter the report.
+  const diagnosticStart = Date.now(), diagnosticEvents = [], diagnosticCounts = Object.create(null);
+  function diagnosticEvent(name) {
+    diagnosticCounts[name] = (diagnosticCounts[name] || 0) + 1;
+    const last = diagnosticEvents.at(-1);
+    if (last?.event === name && Date.now()-last.at < 5000) { last.count++; return; }
+    diagnosticEvents.push({at:Date.now(),event:name,count:1});
+    if (diagnosticEvents.length>32) diagnosticEvents.shift();
+  }
+  const diagScalar=(v)=>typeof v==='boolean'?v:null;
+  function timingDiagnosticReport() {
+    const now = Date.now(), place=currentPlace, key=selectedKey, zone=place?.timeZone||null;
+    const stamp=(v)=>v && Number.isFinite(+v) ? new Date(v).toISOString().slice(0,16)+'Z' : null;
+    const age=(v)=>v && Number.isFinite(+v) ? Math.max(0,Math.floor((now-v)/60000)) : null;
+    const allowed = (v,list) => list.includes(v)?v:'unknown';
+    const src=allowed(cfg.activeSource,['angles','tayba','moonsighting','hybrid-red']);
+    const rule=allowed(cfg.highLatRule,['seventh','angle','relative','nearest','tayba','crossings']);
+    const [fa,ia]=anglePair().map(n=>Number.isFinite(n)&&n>=6&&n<=22?n:null);
+    function savedStatus(k) {
+      if(!place || !['moonsighting','hybrid-red'].includes(src))return null;
+      const id=cacheId('moonsighting',k,place),v=readCached('moonsighting',k,place);
+      return {record:v?(v.savedProviderData?'disk cache':'fetched this session'):'none',
+        ageMinutes:age(v?.retrievedAt),refreshPending:pendingOnline.has(id),lastFailureAgeMinutes:age(failedOnline.get(id))};
+    }
+    const timings=days=>Object.fromEntries(names.map(({key:p})=>[p,stamp(days?.[p])]));
+    function reasons(d,k) {
+      if(!d?.valid)return {fajr:'location or calculation unavailable',isha:'location or calculation unavailable'};
+      const m={};for(const key of ['fajr','isha']){
+        if (!d[key]) { m[key]=d.ishaOverlapsFajr&&key==='isha'?'overlaps following Fajr':d[key+'Reason']||'missing'; continue; }
+        if (src==='moonsighting'&&!d.sourceFallback) {m[key]='AlAdhan seasonal red preset';continue;}
+        if(src==='hybrid-red'){
+          m[key]=key==='fajr'?'Tayba: '+(d.taybaNotes?.fajr||'seasonal'):(d.redMode==='provider'?'AlAdhan seasonal red preset':'Local seasonal red approximation');continue;
+        }
+        if(src==='tayba'){m[key]='Tayba: '+(d.taybaNotes?.[key]||'seasonal');continue;}
+        m[key]=(d.sourceFallback?'provider row unavailable; local: ':'')+(d[key+'Fallback']?'selected crossing unavailable; '+rule:'angle crossing');
+      }return m;
+    }
+    function day(k) {
+      if(!place)return null;
+      const d=getActiveDay(k,place), local=localDay(k,'angles',cfg.highLatRule,place);
+      const alternate=['moonsighting','hybrid-red'].includes(src)?readCached('moonsighting',k,place):null;
+      return {date:k,valid:!!d?.valid,used:reasons(d,k),displayedUTC:timings(d),localAnglesUTC:{fajr:stamp(local.fajr),isha:stamp(local.isha)},
+        providerFajrUTC:stamp(alternate?.fajr),providerIshaUTC:stamp(alternate?.isha),provider:savedStatus(k),
+        nextFajrUTC:stamp(d.nextFajr),nightMidpointUTC:stamp(d.midnight),selectedEndUTC:stamp(ishaDeadline(d)),
+        ishaWindow:!d.isha?'missing Isha estimate':!ishaDeadline(d)?'following Fajr unavailable':(ishaHasWindow(d)?'open before end':'start not before end'),
+        alertsWaitingForProvider:src==='moonsighting'&&!!d.sourceFallback&&!canUseFallback(k,place)};
+    }
+    const nativeBools=['notifications','exact','prayerAlerts','reminderAlerts','ishaAlerts','backgroundRestricted','alarmVolumeOn','waitingProvider'];
+    return {report:'Salah diagnostic',schema:1,build:{version:window.SalahBuild?.versionName||'unknown',code:window.SalahBuild?.versionCode||null,revision:'timing-labels-web-1'},
+      recordedUTC:stamp(now),screenDate:key,localTimeZone:zone,platform:native?'Android':isIOS?'iOS web':'web',
+      connectivity:navigator.onLine?'browser online flag':'offline',location:place?'available, coordinates omitted':trackingDenied?'denied':movementCandidate?'checking move':'unavailable',
+      configuration:{source:src,fajrAngle:fa,ishaAngle:ia,missingAngleRule:rule,ishaEnd:allowed(cfg.ishaLimit,['half','third','half-necessity']),
+        reminders:!!cfg.reminderEnabled,leadMinutes:cfg.reminderEnabled?cfg.reminderLead:null},
+      days:[day(key),day(dayShift(key,1))].filter(Boolean),alerts:native?{bridge:!!nativeReady,ready:!!nativeStatus,
+      ...Object.fromEntries(nativeBools.map(k=>[k,diagScalar(nativeStatus?.[k])])),fullScreen:diagScalar(nativeStatus?.wake?.fullScreen),
+      scheduledThrough:/^\d{4}-\d{2}-\d{2}$/.test(nativeStatus?.through||'')?nativeStatus.through:null,
+      lastTestRan:diagScalar(nativeStatus?.lastTestRan)}:{webPermission:notificationPermission(),scriptableSelected:!!cfg.iosUseScriptable,systemDelivery:'not observable from website'},
+      sessionMinutes:age(diagnosticStart),counts:{...diagnosticCounts},recent:diagnosticEvents.map(e=>({ageSeconds:Math.max(0,Math.floor((now-e.at)/1000)),event:e.event,count:e.count}))};
+  }
+  function diagnosticUI() {
+    const section=$('timingDiagnosticPanel'); if (!section) return;
+    const ar=cfg.language==='ar';
+    $('timingDiagnosticTitle').textContent=ar?'تشخيص المواقيت والتنبيهات':'Prayer time and alert diagnostics';
+    $('timingDiagnosticHint').textContent=ar?'راجع التقرير ثم انسخه وأرسله إن أردت. يظهر التوقيت وإعدادات الصلاة، ولا تظهر إحداثياتك.':'Review the report, then copy it if you want to share it. It includes times and settings, not your GPS coordinates.';
+    $('timingDiagnosticCopy').textContent=ar?'نسخ التشخيص':'Copy diagnostics';
+    const field=$('timingDiagnosticText'); field.setAttribute('aria-label',ar?'تقرير التشخيص':'Diagnostic report');
+    if(section.open) field.value=JSON.stringify(timingDiagnosticReport(),null,2);
+  }
+  function initTimingDiagnosticUI(){
+    const section=$('timingDiagnosticPanel'); if (!section) return;
+    diagnosticUI();
+    section.addEventListener('toggle',()=>{diagnosticUI();$('timingDiagnosticStatus').textContent='';});
+    $('timingDiagnosticCopy').addEventListener('click',async()=>{
+      const ar=cfg.language==='ar', field=$('timingDiagnosticText');
+      try { await navigator.clipboard.writeText(field.value);$('timingDiagnosticStatus').textContent=ar?'تم النسخ':'Copied'; }
+      catch {field.focus();field.select();let copied=false;try{copied=document.execCommand('copy');}catch{}
+        $('timingDiagnosticStatus').textContent=copied?(ar?'تم النسخ':'Copied'):(ar?'انسخ التقرير المحدد.':'Copy the selected report.');}
+    });
+  }
 
   function note(message) {
     $('notice').textContent = message;
@@ -184,14 +272,14 @@
   const methods = [
     { id:'angles', title:'Your angles', sub:'Local calculation' },
     { id:'tayba', title:'Tayba', sub:'Seasonal model' },
-    { id:'moonsighting', title:'AlAdhan', sub:'Moonsighting' }
+    { id:'moonsighting', title:'AlAdhan', sub:'Moonsighting' },
+    { id:'hybrid-red', title:'Tayba Fajr + red Isha', sub:'Recommended · seasonal' }
   ];
   const providerPrefix = 'salah-v4-provider:';
   const cacheId = (kind, key, place = currentPlace) => place ? [
     providerPrefix + kind, key, place.lat, place.lng, place.timeZone, '1'
   ].join(':') : null;
   const pendingOnline = new Set(), failedOnline = new Map(), onlineMem = new Map();
-  const readyFallback = new Set();
   const DAY_MS = 86400000;
   const validFor = 7 * DAY_MS;
   function readCached(kind, key, place = currentPlace) {
@@ -236,14 +324,14 @@
     const saved = readCached(kind, key);
     if (!force && (Date.now() - saved?.retrievedAt < validFor ||
         Date.now() - failedOnline.get(id) < 120000)) return;
+    diagnosticEvent('provider-request');
     pendingOnline.add(id);
+    failedOnline.delete(id);
     if (key === selectedKey && comparisonOpen()) renderComparison();
     try {
       const url = SalahProviders.buildUrl(kind, key, lat, lng, timeZone);
       const raw = await fetchJson(url);
       const day = SalahProviders.decode(kind, key, timeZone, raw, { lat, lng });
-      failedOnline.delete(id);
-      readyFallback.delete(id);
       day.retrievedAt = Date.now();
       day.savedProviderData = false;
       if (onlineMem.size >= 150) onlineMem.delete(onlineMem.keys().next().value);
@@ -256,59 +344,63 @@
       if (failedOnline.size >= 120) failedOnline.delete(failedOnline.keys().next().value);
       failedOnline.set(id, Date.now());
     } finally {
+      diagnosticEvent(failedOnline.has(id)?'provider-failed':'provider-received');
       pendingOnline.delete(id);
       if (id === cacheId(kind, key) && [dayShift(selectedKey, -1), selectedKey, dayShift(selectedKey, 1),
           todayKey(), dayShift(todayKey(), -1), dayShift(todayKey(), 1), fastingKey].includes(key)) render();
-      if (native && id === cacheId(kind, key, scheduledPlace) && cfg.activeSource === kind) checkPrayerReminders();
+      if (native && id === cacheId(kind, key, scheduledPlace) && providerSelected()) checkPrayerReminders();
     }
   }
   function loadComparison(force = false) {
     if (!currentPlace || !navigator.onLine) return;
-    if (cfg.activeSource !== 'moonsighting') {
+    if (!providerSelected()) {
       if (force) void fetchOnline('moonsighting', selectedKey, true);
       return;
     }
     const today = todayKey();
     const requested = new Set([selectedKey, dayShift(selectedKey, 1), today, dayShift(today, -1), dayShift(today, 1)]);
     if (native) requested.add(dayShift(today, 2)); // Following Fajr for the second scheduled night.
-    requested.forEach(key => { void fetchOnline(cfg.activeSource, key, force && (key === selectedKey || key === dayShift(selectedKey, 1))); });
+    requested.forEach(key => { void fetchOnline('moonsighting', key, force && (key === selectedKey || key === dayShift(selectedKey, 1))); });
   }
 
   const localDays = new Map();
-  function localBaseDay(key, source, rule, place) {
+  function localDay(key, source = 'angles', rule = cfg.highLatRule, place = currentPlace) {
     if (!place) return { valid:false, reason:'Waiting for your location' };
     const [fa, ia] = anglePair();
     const id = [source, key, place.lat, place.lng, fa, ia, rule].join(':');
     if (localDays.has(id)) return localDays.get(id);
-    const day = SalahTimetable.localBaseDay(key, { ...cfg, ...place }, source, rule);
+    const day = SalahTimetable.localDay(key, { ...cfg, ...place }, source, rule);
     if (localDays.size >= 540) localDays.delete(localDays.keys().next().value);
     localDays.set(id, day);
     return day;
   }
-  function localDay(key, source = 'angles', rule = cfg.highLatRule, place = currentPlace) {
-    return SalahTimetable.completeDay(localBaseDay(key, source, rule, place),
-      localBaseDay(dayShift(key, 1), source, rule, place));
-  }
-  function canUseFallback(key, place) {
-    const id = cacheId('moonsighting', key, place);
-    if (!id) return false;
-    // An active local timetable stays usable while the provider reconnects or retries.
-    if ((!navigator.onLine || failedOnline.has(id)) && !readyFallback.has(id)) {
-      if (readyFallback.size >= 150) readyFallback.delete(readyFallback.values().next().value);
-      readyFallback.add(id);
-    }
-    return readyFallback.has(id);
+
+  function getHybridDay(key,place=currentPlace) {
+    const local=localDay(key,'hybrid-red',cfg.highLatRule,place);
+    if(!local.valid||!place)return local;
+    const today=readCached('moonsighting',key,place);
+    if(!today)return local;
+    const d=SalahProviders.hybridRedDay(key,place.lat,place.lng,today);
+    return {...d,savedProviderData:today.savedProviderData||!navigator.onLine||Date.now()-today.retrievedAt>3600000};
   }
   function getActiveDay(key, place = currentPlace) {
-    const source = cfg.activeSource;
-    const useOnline = source === 'moonsighting';
-    if (!useOnline) return localDay(key, source, cfg.highLatRule, place);
-    function resolve(date) {
-      const local = localBaseDay(date, 'angles', cfg.highLatRule, place);
-      const online = readCached(source, date, place);
-      return SalahTimetable.sourceDay(local, online, { useOnline, allowFallback:!online && canUseFallback(date, place) });
-    }
-    return SalahTimetable.completeDay(resolve(key), resolve(dayShift(key, 1)));
+    if(hybridSelected())return getHybridDay(key,place);
+    const local = localDay(key, cfg.activeSource === 'tayba' ? 'tayba' : 'angles', cfg.highLatRule, place);
+    if (cfg.activeSource !== 'moonsighting' || !local.valid) return local;
+    const today = readCached(cfg.activeSource, key, place);
+    const nextKey = dayShift(key, 1);
+    const nextOnline = readCached(cfg.activeSource, nextKey, place);
+    if (!today && !nextOnline) return { ...local, sourceFallback:true };
+    const nextLocal = localDay(nextKey, 'angles', cfg.highLatRule, place);
+    const next = nextOnline && nextLocal.valid ? SalahTimetable.aladhanDay(nextLocal, nextOnline, null) :
+      canUseFallback(nextKey, place) && nextLocal.valid ? { ...nextLocal, providerEstimate:true } : null;
+    // Resolve both dates independently; a single missing reply must not erase a
+    // usable Isha deadline or silently substitute the wrong following dawn.
+    if (!today) return { ...SalahSolar.withNight(local, next), sourceFallback:true };
+    return {
+      ...SalahTimetable.aladhanDay(local, today, next),
+      savedProviderData:today.savedProviderData || !navigator.onLine || Date.now() - today.retrievedAt > 3600000
+    };
   }
   const { isEstimated } = SalahTimetable;
 
@@ -318,11 +410,13 @@
     const cols = [
       { id:'angles', title:'Your ' + anglePair().join('° / ') + '°', desc:summerRules[cfg.highLatRule], day:localDay(selectedKey) },
       { id:'tayba', title:'Tayba', desc:'Seasonal model', day:localDay(selectedKey, 'tayba') },
-      { id:'moonsighting', title:'AlAdhan', desc:'Moonsighting red preset', day:provider }
+      { id:'moonsighting', title:'AlAdhan', desc:'Moonsighting red preset', day:provider },
+      { id:'hybrid-red', title:'Tayba Fajr + red Isha', desc:translate('Red twilight by season'), day:getHybridDay(selectedKey) }
     ];
     const picker = $('sourcePicker');
+    $('recommendedTimingNotice').hidden=cfg.activeSource==='hybrid-red';
     if (!picker.children.length) {
-      picker.innerHTML = methods.map(m => `<button type="button" data-source="${m.id}" class="source-choice"><span class="source-radio" aria-hidden="true"></span><span class="source-detail"><strong>${m.title}</strong><small>${m.sub}</small></span></button>`).join('');
+      picker.innerHTML = methods.map(m => `<button type="button" data-source="${m.id}" class="source-choice"><span class="source-radio" aria-hidden="true"></span><span class="source-detail"><strong>${translate(m.title)}</strong><small>${translate(m.sub)}</small></span></button>`).join('');
     }
     for (const button of picker.children) {
       const active = cfg.activeSource === button.dataset.source;
@@ -339,7 +433,7 @@
       const reference = active?.valid ? active[n.key] : null;
       const delta = time && reference ? Math.round((time - reference) / 60000) : null;
       const diff = delta === null ? '' : delta === 0 ? translate('same time') : translate('{number} min', { number:(delta > 0 ? '+' : '') + delta });
-      const hint = time && isEstimated(c.day, n.key) ? ' · ' + translate('est.') : '';
+      const hint = time && isEstimated(c.day, n.key) ? ' · ' + translate('Estimate') : '';
       const nextDay = time && dateParts(time, currentPlace.timeZone) !== selectedKey ? ' (' + (isArabic ? 'اليوم التالي' : '+1 day') + ')' : '';
       const status = c.id === 'moonsighting' ?
         !currentPlace ? '—' : pendingOnline.has(id) ? 'Loading…' : failedOnline.has(id) || !navigator.onLine ? 'Unavailable' : 'Load online' : '—';
@@ -354,7 +448,8 @@
     if (pendingOnline.has(id)) messages.push('Loading AlAdhan times…');
     else if (failedOnline.has(id)) messages.push('AlAdhan could not be reached.');
     $('comparisonStatus').textContent = messages.map(message => translate(message)).join(' ');
-    if ($('summerCompare').open) renderSummerComparison();
+    $('summerCompare').hidden=cfg.highLatRule==='tayba';
+    if ($('summerCompare').open && !$('summerCompare').hidden) renderSummerComparison();
   }
   function renderSummerComparison() {
     const mark = (t, kind) => {
@@ -362,9 +457,10 @@
       if (!time) return '—';
       const nextDay = dateParts(time, currentPlace.timeZone) !== selectedKey ? ' (' + (isArabic ? 'اليوم التالي' : '+1 day') + ')' : '';
       const estimated = kind === 'midnight' ? t.nightEstimated : isEstimated(t, kind);
-      return fmt(time) + nextDay + (estimated ? ' · ' + translate('est.') : '');
+      return fmt(time) + nextDay + (estimated ? ' · ' + translate('Estimate') : '');
     };
-    $('summerCompareBody').innerHTML = Object.entries(summerRules).map(([id, label]) => {
+    const rules=cfg.highLatRule==='tayba'?['tayba']:[cfg.highLatRule,'tayba'];
+    $('summerCompareBody').innerHTML = rules.map(id=>[id,summerRules[id]]).map(([id, label]) => {
       const t = localDay(selectedKey, 'angles', id);
       return `<tr><th scope="row">${label}</th><td>${mark(t, 'fajr')}</td><td>${mark(t, 'isha')}</td><td>${mark(t, 'midnight')}</td></tr>`;
     }).join('');
@@ -413,16 +509,17 @@
 
   const ishaDeadline = day => SalahTimetable.ishaDeadline(day, cfg.ishaLimit);
   const ishaHasWindow = day => SalahTimetable.ishaHasWindow(day, cfg.ishaLimit);
-  const ishaConflict = day => SalahTimetable.ishaConflict(day, cfg.ishaLimit);
   const hasPreferredIsha = day => cfg.ishaLimit !== 'third' && ishaHasWindow(day) && day.isha < day.firstThird;
   function renderNotice(day) {
     const msgs = [];
-    if (day.sourcePending) msgs.push('Waiting for AlAdhan. Local times are shown for reference until alerts can be scheduled.');
-    else if (day.sourceFallback) msgs.push('AlAdhan is unavailable for this date. The timetable shows your local angle calculation.');
+    if (day.sourceFallback) msgs.push('AlAdhan is unavailable for this date. The timetable shows your local angle calculation.');
     if (day.providerEstimate) msgs.push('AlAdhan supplies Fajr and Isha. Daylight times use the local Sun calculation.');
+    if(day.hybridRed){
+      if(day.fajrFallback)msgs.push('Fajr uses the seasonal interval before sunrise.');
+    }
     if (day.fajrReason) msgs.push(day.fajrReason);
     if (day.ishaReason) msgs.push(day.ishaReason);
-    if (isEstimated(day, 'fajr') || isEstimated(day, 'isha')) {
+    if (!day.hybridRed && (isEstimated(day, 'fajr') || isEstimated(day, 'isha'))) {
       if (day.taybaNotes) {
         const descriptions = ['fajr', 'isha'].filter(k => isEstimated(day, k))
           .map(k => (k === 'fajr' ? 'Fajr' : 'Isha') + ' uses Tayba’s ' + day.taybaNotes[k].toLowerCase());
@@ -434,7 +531,11 @@
       }
     }
     if (day.fajrFallback) msgs.push('This Fajr estimate also affects the calculated start of fasting. True dawn is the light spreading along the eastern horizon.');
-    if (day.isha && !ishaHasWindow(day)) msgs.push('Isha starts after your selected end time.');
+    if (day.isha && !ishaHasWindow(day)) {
+      msgs.push(ishaDeadline(day)?'Isha starts after your selected end time.':'Isha cannot be confirmed without the following day’s Fajr.');
+      msgs.push('No Isha alert is scheduled. Consult a locally adopted scholarly estimate; the app has not shifted the time.');
+    }
+    if(!day.isha){msgs.push('A separate Isha time is unavailable. Check a locally adopted scholarly estimate.');msgs.push('No Isha alert is scheduled.');}
     if (!day.nextFajr) msgs.push('Night markers need the following day’s Fajr.');
     else if (day.nightEstimated) msgs.push('The night markers use an estimated next Fajr.');
     note(msgs.map(message => translate(message)).join(' '));
@@ -457,12 +558,12 @@
   };
 
   function restrictionStatus(t, instant) {
-    if (!t?.valid || t.sourcePending) return { level:'neutral', label:'Prayer times' };
+    if (!t?.valid) return { level:'neutral', label:'Prayer times' };
     if (isBetween(instant, t.fajr, t.sunrise)) return { level:'preferred', label:'Fajr time', desc:'Until ' + fmt(t.sunrise) };
+    if (t.fajr && t.fajr < t.sunrise && isBetween(instant,t.sunrise,t.dhuhr)) return {level:'calm',label:'Fajr time ended',desc:'Next: Dhuhr'};
     if (isBetween(instant, t.dhuhr, t.asr)) return { level:'preferred', label:'Dhuhr time', desc:'Until ' + fmt(t.asr) };
-    if (isBetween(instant, t.asr, t.maghrib)) return { level:'preferred', label:'Asr time', desc:'Pray before the Sun yellows' };
-    if ((!ishaConflict(t) && isBetween(instant, t.maghrib, t.isha)) ||
-        (!t.isha && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr)))
+    if (isBetween(instant, t.asr, t.trueSunset || t.maghrib)) return { level:'preferred', label:'Asr time', desc:'Pray before the Sun yellows' };
+    if (isBetween(instant, t.maghrib, t.isha) || (!t.isha && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr)))
       return { level:'preferred', label:t.isha ? 'Maghrib time' : 'After sunset', desc:t.isha ? 'Until ' + fmt(t.isha) : 'Isha time unavailable' };
     const deadline = ishaDeadline(t);
     if (ishaHasWindow(t) && isBetween(instant, t.isha, deadline)) {
@@ -471,8 +572,10 @@
     }
     if (t.isha && !t.ishaOverlapsFajr && t.isha <= instant && isBetween(instant, t.midnight, t.nextFajr) && cfg.ishaLimit === 'half-necessity')
       return { level:'caution', label:'Isha · necessity period', desc:'Until ' + fmt(t.nextFajr) };
-    if (ishaConflict(t) && instant >= t.maghrib && (!t.nextFajr || instant < t.nextFajr))
-      return { level:'caution', label:'Isha timetable conflict', desc:'Isha starts after your selected end time.' };
+    if (t.isha && !t.ishaOverlapsFajr && t.isha < t.midnight && isBetween(instant,t.midnight,t.nextFajr))
+      return {level:'calm',label:'Isha’s regular time ended',desc:'Next: Fajr'};
+    if (cfg.ishaLimit==='third' && t.isha && t.isha < t.midnight && instant>=t.isha && isBetween(instant,t.firstThird,t.midnight))
+      return {level:'calm',label:'Your selected Isha window ended',desc:'Next: Fajr'};
     if (instant >= t.maghrib || (t.nextFajr && instant < t.fajr))
       return { level:'calm', label:'Night', desc:t.isha && !t.nextFajr && instant >= t.isha ? 'Isha end time unavailable' : '' };
     if (t.fajr && instant < t.fajr) return { level:'calm', label:'Before Fajr' };
@@ -484,15 +587,9 @@
     lastListRefresh = now;
     let currentPrayer = null;
     if (current) {
-      currentPrayer = prayers.map(p => prayerEvent(t, p)).find(event =>
-        event && (event.key !== 'maghrib' || !ishaConflict(t)) && isBetween(now, event.at, event.end))?.key;
+      const ranges = [['fajr', t.sunrise], ['dhuhr', t.asr], ['asr', t.maghrib], ['maghrib', t.isha], ['isha', ishaDeadline(t)]];
+      currentPrayer = ranges.find(([key, end]) => isBetween(now, t[key], end) && (key !== 'isha' || ishaHasWindow(t)))?.[0];
     }
-    const previous = current ? activeNightForNow(t, new Date(now)) : null;
-    const late = previous && previous !== t ? prayerEvent(previous, prayers.at(-1)) : null;
-    const carried = late && (late.at > now || late.end > now) ? {
-      at:late.at, end:late.end, title:late.en, desc:'Previous night', kind:'prayer',
-      name:late, estimated:late.estimated, previousNight:true
-    } : null;
     const events = names.map(n => ({
       at:t[n.key], title:n.en, desc:n.key === 'asr' ? 'One length added to the noon shadow' :
         n.key === 'isha' && t.isha && !ishaHasWindow(t) ? 'After your selected end time' : n.desc,
@@ -513,18 +610,20 @@
       kind:'avoid', icon:'alert', desc:'Avoid optional prayers for about ' +
         Math.max(5, 5 * Math.round((range.end - range.start) / 300000)) + ' minutes'
     }));
-    const sorted = [...events, carried, ...limits, thirds, half].filter(e => e?.at instanceof Date && Number.isFinite(+e.at))
+    const sorted = [...events, ...limits, thirds, half].filter(e => e.at instanceof Date && Number.isFinite(+e.at))
       .sort((a,b) => a.at - b.at);
 
     const currentIndex = current ? sorted.reduce((index,e,i) => e.at <= now ? i : index, -1) : -1;
+    const nextIndex = current ? sorted.findIndex(e => e.at > now && e.name?.key !== 'sunrise' &&
+      (e.name?.key !== 'isha' || ishaHasWindow(t))) : -1;
     const nextPrayerIndex = current && currentHero
       ? sorted.findIndex(e => e.name?.key === currentHero.prayer && +e.at === +currentHero.at) : -1;
     const list = $('prayerList');
     list.innerHTML = sorted.map((e,i) => {
       const phase = current ? (i === currentIndex ? (e.kind === 'prayer' ? 'is-now' : 'is-current-marker') :
-        i === nextPrayerIndex ? 'is-next' : i < currentIndex ? 'is-past' : 'is-future') : '';
-      const activeRange = current && (e.kind === 'avoid' || e.previousNight) && isBetween(now, e.at, e.end);
-      const isCurrent = activeRange || (preferredNow ? e === thirds : !e.previousNight && e.name && e.name.key === currentPrayer);
+        i === nextIndex ? 'is-next' : i < currentIndex ? 'is-past' : 'is-future') : '';
+      const activeRange = current && isBetween(now, e.at, e.end);
+      const isCurrent = activeRange || (preferredNow ? e === thirds : e.name && e.name.key === currentPrayer);
       const upcomingPrayer = i === nextPrayerIndex;
       const dimmed = current && !isCurrent && !activeRange && (e.end || e.at) <= now;
       const extra = e.end ? `<span class="range-label">to ${fmt(e.end)}</span>` : '';
@@ -532,10 +631,11 @@
       const showDate = e.kind === 'night' || eventDate !== selectedKey;
       const following = showDate ? '<span class="next-day">' + labelledDate(eventDate) + '</span>' : '';
       const label = isCurrent ? '<span class="phase-pill current-pill">CURRENT</span>' :
+        i === nextIndex ? '<span class="phase-pill next-pill">NEXT</span>' :
         upcomingPrayer ? '<span class="phase-pill next-pill">NEXT PRAYER</span>' : '';
       return `<div class="time-row ${e.kind === 'prayer' ? 'prayer-entry' : e.kind === 'night' ? 'night-summary' : 'avoid-entry'} ${phase}${dimmed ? ' is-elapsed' : ''} ${isCurrent ? 'current-prayer' : ''} ${upcomingPrayer ? 'next-prayer' : ''} ${activeRange ? 'within-range' : ''}" data-event="${e.name?.key || e.kind}" data-event-time="${e.at.getTime()}">
         <span class="time-icon">${svgIcon(e.name?.icon || e.icon)}</span>
-        <div class="time-text"><div class="time-name">${e.title}${e.estimated ? '<span class="estimate-dot">EST.</span>' : ''}${label}</div><div class="time-desc">${e.desc}</div></div>
+        <div class="time-text"><div class="time-name">${e.title}${e.estimated ? '<span class="estimate-dot">Estimate</span>' : ''}${label}</div><div class="time-desc">${e.desc}</div></div>
         <div class="time-data"><time class="time-value" datetime="${e.at.toISOString()}">${fmt(e.at)}</time>${extra}${following}</div>
       </div>`;
     }).join('');
@@ -633,22 +733,23 @@
     $('nextPrayerDate').hidden = !event;
     $('nextPrayerDate').textContent = event ? labelledDate(dateParts(event.at, currentPlace.timeZone)) : '';
     if (!event) { $('countdown').textContent = 'No upcoming time available'; return; }
-    const estimated = event.sourceFallback ? ' · ' + translate('local calculation') : event.estimated ? ' · ' + translate('estimate') : '';
+    const estimated = event.estimated ? ' · ' + translate('estimate') : '';
     if (otherDate) { $('countdown').textContent = translate('First listed prayer') + estimated; return; }
     currentHero = { at:event.at, prayer:event.key, estimated };
     updateCountdown(+now);
   }
   function prayerEvent(day, prayer) {
-    return SalahTimetable.prayerEvent(day, prayer, cfg.ishaLimit);
+    if (!day?.valid || !day[prayer.key] || (prayer.key === 'isha' && !ishaHasWindow(day))) return null;
+    return { ...prayer, at:day[prayer.key], estimated:isEstimated(day, prayer.key) };
   }
   function activeNightForNow(t, instant) {
     if (!t?.valid || instant >= (t.fajr || t.sunrise)) return t;
     const previous = getDay(dayShift(selectedKey, -1));
-    return previous?.valid && !previous.sourcePending && previous.maghrib <= instant &&
-      (!previous.nextFajr || previous.nextFajr > instant) ? previous : null;
+    return previous?.valid && previous.maghrib <= instant && previous.nextFajr > instant
+      ? previous : null;
   }
   function renderHero(t) {
-    $('heroHeading').textContent = t.fajr && ishaHasWindow(t) && !t.sourcePending ? 'NEXT PRAYER' : 'NEXT TIMETABLED PRAYER';
+    $('heroHeading').textContent = t.fajr && ishaHasWindow(t) ? 'NEXT PRAYER' : 'NEXT TIMETABLED PRAYER';
 
     const now = new Date();
     if (selectedKey !== todayKey()) {
@@ -657,10 +758,18 @@
       return;
     }
     const previous = activeNightForNow(t, now);
-    const next = getDay(dayShift(selectedKey, 1));
-    const upcoming = [previous && previous !== t ? previous : null, t, next].filter(Boolean)
-      .flatMap(day => prayers.map(p => prayerEvent(day, p)))
-      .filter(event => event && event.at > now).sort((a, b) => a.at - b.at);
+    const upcoming = prayers.map(p => prayerEvent(t, p)).filter(e => e && e.at > now);
+    if (previous && previous !== t) {
+      const late = prayerEvent(previous, prayers.at(-1));
+      if (late?.at > now) upcoming.unshift(late);
+    }
+    if (!upcoming.length) {
+      const nextKey = dayShift(selectedKey, 1), next = getDay(nextKey);
+      if (!next.sourceFallback || canUseFallback(nextKey, currentPlace)) {
+        const first = prayers.map(p => prayerEvent(next, p)).find(event => event && event.at > now);
+        if (first) upcoming.push(first);
+      }
+    }
     setHero(upcoming[0], now);
     updateHeroStatus(previous, now);
   }
@@ -671,11 +780,11 @@
       { level:'calm', label:'Selected date', desc:relativeKey(selectedKey) };
     const limits = live && SalahSolar.daylightRestrictions(dateAtNoonUTC(selectedKey), currentPlace.lat, currentPlace.lng)
       .find(window => isBetween(instant, window.start, window.end));
-    if (live && !limits && state.label === 'Between prayers') {
+    if (live && !limits && (state.label === 'Between prayers' || state.label==='Fajr time ended')) {
       const [rise, noon] = SalahSolar.daylightRestrictions(dateAtNoonUTC(selectedKey), currentPlace.lat, currentPlace.lng);
       if (rise?.end <= instant && instant < noon?.start) {
-        state.label = 'Duha time';
-        state.desc = 'Until about ' + fmt(noon.start);
+        if (state.label==='Fajr time ended') state.desc=translate('Duha time')+' · '+translate('Until about {time}',{time:fmt(noon.start)});
+        else {state.label='Duha time';state.desc='Until about '+fmt(noon.start);}
       }
     }
     if (limits) {
@@ -712,13 +821,29 @@
 
   function showSettings() {
     $('fajrAngleInput').value = cfg.fajrAngle; $('ishaAngleInput').value = cfg.ishaAngle;
-    $('highLatSelect').value = cfg.highLatRule;
+    $('highLatSelect').value = 'tayba';
+    renderMethodMigration();
     $('ishaLimit').value = cfg.ishaLimit;
     $('settingsStatus').textContent = '';
     const method = document.querySelector(`input[name="method"][value="${cfg.method}"]`);
     if (method) method.checked = true;
     renderLocationState();
     updateCustomVisibility();
+  }
+  function renderMethodMigration(){
+    const el=$('legacyTimingNotice'),text=$('legacyTimingText'),btn=$('applySeasonalBackup');
+    if(!el||!text||!btn)return;
+    $('recommendedTimingNotice').hidden=cfg.activeSource==='hybrid-red';
+    const usesAngles=cfg.activeSource==='angles'||cfg.activeSource==='moonsighting';
+    $('missingAngleGroup').hidden=!usesAngles;
+    const old=usesAngles&&cfg.highLatRule!=='tayba', mapped=!!cfg.migratedPreset;
+    $('seasonalBackupSummary').hidden=old;
+    el.hidden=!old&&!mapped;
+    const parts=[];
+    if(mapped) parts.push(translate('Your previously selected named angles are preserved under Custom angles.'));
+    if(old) parts.push(translate('Current backup:')+' '+translate(summerRules[cfg.highLatRule])+'.');
+    text.textContent=parts.join(' ');
+    btn.hidden=!old;
   }
   function updateCustomVisibility() {
     const method = document.querySelector('input[name="method"]:checked')?.value;
@@ -735,12 +860,13 @@
       ...cfg, method,
       fajrAngle:anglesValid ? fa : cfg.fajrAngle, ishaAngle:anglesValid ? ia : cfg.ishaAngle,
       ishaLimit:$('ishaLimit').value,
-      highLatRule:$('highLatSelect').value
+      highLatRule:cfg.highLatRule, migratedPreset:null
     };
-    const saved = store();
+    store();
     if (!browsing) selectedKey = todayKey();
     render();
-    report(saved ? 'Settings saved.' : 'Applied for this session only. Could not save settings.');
+    renderMethodMigration();
+    report('Settings saved.');
   }
 
   function kmApart(a, b) {
@@ -779,23 +905,32 @@
   }
   function setCurrentPlace(place) {
     if (currentPlace === place) { renderLocationState(); return; }
-    if (currentPlace && (!place || currentPlace.timeZone !== place.timeZone)) {
+    if (currentPlace && (!place || currentPlace.timeZone !== place.timeZone || kmApart(currentPlace, place) >= 10)) {
       clearTimeout(toastTimer);
       $('reminderToast').hidden = true;
       if (locationSound) stopSound();
     }
+    diagnosticEvent(place?'location-ready':'location-cleared');
     currentPlace = place;
     if (!place && (qiblaCompassOn || compassStarting)) stopCompass();
     resetMagneticCorrection();
     if (!browsing) selectedKey = todayKey();
     if (fastingFollowingToday) fastingKey = todayKey();
     render();
-    if (place && !$('qiblaPanel').hidden) void loadVariation().then(renderQibla);
+    if (place && !$('qiblaPanel').hidden) {
+      maybeStartAndroidCompass();
+      void loadVariation().then(renderQibla);
+    }
   }
   function trackPosition(position) {
     if (document.hidden) return;
     const { latitude, longitude, accuracy } = position.coords;
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || accuracy > 1500) {
+    const stamp = position.timestamp, now = Date.now();
+    // A delayed fix from a former city must not roll a newer timetable back.
+    if (!Number.isFinite(stamp) || stamp < now - 30000 || stamp > now + 5000 || stamp < lastWebFix) { diagnosticEvent('stale-fix-ignored'); return; }
+    lastWebFix = stamp;
+    if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 || !Number.isFinite(longitude) ||
+        Math.abs(longitude) > 180 || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 1500) {
       locationIssue = 'Location is too imprecise. Try again outdoors.';
       setCurrentPlace(null);
       return;
@@ -815,6 +950,7 @@
   function clearAndroidSchedule() {
     scheduledPlace = null;
     lastPlanSignature = '';
+    diagnosticEvent('alarms-cleared');
     native.send('clearPlan');
   }
   function trackAndroidPosition(message) {
@@ -850,10 +986,13 @@
       }
       return;
     }
-    if (previous || !timeZone) {
+    if (previous || movementCandidate || !timeZone) {
       if (!movementCandidate || movementCandidate.timeZone !== timeZone || kmApart(movementCandidate, place) > nearby) {
         movementCandidate = place;
-        if (!timeZone || previous?.timeZone !== timeZone) {
+        if (!timeZone || previous?.timeZone !== timeZone || kmApart(previous, place) >= 10) {
+          // Hide a distant origin even if the new city is in the same time zone.
+          // Clear its alarms before waiting for the confirming fix.
+          if (previous) clearAndroidSchedule();
           locationIssue = 'Checking your new location…';
           setCurrentPlace(null);
         }
@@ -887,6 +1026,7 @@
     if (!cfg.permissionSetupDone || !cfg.useDeviceLocation || requestingLaunchMotion ||
         document.hidden || !nativeVisible || !canUseLocation || (!native && trackingDenied) || geoWatch !== null) return;
     const run = ++geoRun;
+    lastWebFix = 0;
     locationIssue = '';
     if (native) {
       geoWatch = run;
@@ -973,14 +1113,9 @@
   }
   $('settingsLayout').addEventListener('change', () => changeAppearance('layout', $('settingsLayout').value));
   $('settingsLanguage').addEventListener('change', () => {
-    const previous = cfg.language;
     cfg.language = $('settingsLanguage').value;
-    if (store()) location.reload();
-    else {
-      cfg.language = previous;
-      $('settingsLanguage').value = previous;
-      $('settingsStatus').textContent = 'Could not save the language setting.';
-    }
+    store();
+    location.reload();
   });
   paletteChoices.addEventListener('click', event => {
     const choice = event.target.closest('[data-palette]');
@@ -993,8 +1128,8 @@
   $('homeIconPage').hidden = !!native || isStandalone();
   $('copyIconPage').hidden = !!native || !isStandalone();
   $('iphoneWidgetSettings').hidden = !!native;
-  $('copyWidgetSettings').addEventListener('click', async () => {
-    const response = $('widgetSettingsStatus');
+  async function copyIphoneProfile(response,field) {
+    field.hidden=true;
     if (!currentPlace) {
       response.textContent = translate('Use my location before copying widget settings.');
       return;
@@ -1002,10 +1137,24 @@
     const { lat, lng, location:placeName } = currentPlace;
     const { accent, language, method, fajrAngle, ishaAngle, activeSource, highLatRule, ishaLimit } = cfg;
     const website = location.protocol === 'https:' ? location.origin + location.pathname : '';
-    const field = $('widgetSettingsText');
+    let customId=null;
+    if(cfg.soundChoice==='custom'){
+      customId='missing';
+      try {
+        const sound=savedSound||await audioData('read');
+        if(sound){
+          const coded=await new Promise((resolve,reject)=>{
+            const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(sound);
+          });
+          let a=2166136261,b=5319;
+          for(let i=0;i<coded.length;i++){const c=coded.charCodeAt(i);a=Math.imul(a^c,16777619);b=(Math.imul(b,31)+c)|0;}
+          customId='v1:'+coded.length+':'+(a>>>0).toString(16)+':'+(b>>>0).toString(16);
+        }
+      } catch {}
+    }
     field.value = JSON.stringify({ kind:'salah-widget', version:1, website,
       lat, lng, name:displayLocation(currentPlace) || placeName, accent, language, method, fajrAngle,
-      ishaAngle, activeSource, highLatRule, ishaLimit });
+      ishaAngle, activeSource, highLatRule, ishaLimit, alertPrefs:{endEnabled:cfg.endReminderEnabled,lead:cfg.reminderEnabled ? cfg.reminderLead : 0,soundChoice:cfg.soundChoice,soundVolume:cfg.soundVolume,customId} });
     try {
       await navigator.clipboard.writeText(field.value);
       field.hidden = true;
@@ -1016,7 +1165,9 @@
       field.select();
       response.textContent = translate('Copy the selected settings and open Scriptable.');
     }
-  });
+  }
+  $('copyWidgetSettings').addEventListener('click',()=>copyIphoneProfile($('widgetSettingsStatus'),$('widgetSettingsText')));
+  $('iosCopySettings').addEventListener('click',()=>copyIphoneProfile($('iosCopyStatus'),$('iosPasteFallback')));
   $('homeIconHelp').hidden = !!native;
   if (native) $('iconFastingBackup').querySelector('.setting-hint').hidden = true;
   $('copyIconPage').addEventListener('click', async () => {
@@ -1064,7 +1215,12 @@
     if (native || repeatTimer !== null) stopSound();
   }
   window.addEventListener('pagehide', pauseLocationAndCompass);
-  window.addEventListener('pageshow', event => { if (event.persisted) startTracking(); });
+  window.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    startTracking();
+    maybeStartAndroidCompass();
+    maybeStartWebCompass(false);
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) pauseLocationAndCompass();
     else {
@@ -1072,6 +1228,8 @@
       if (fastingFollowingToday) fastingKey = todayKey();
       render();
       startTracking();
+      maybeStartAndroidCompass();
+      maybeStartWebCompass(false);
       cacheAdhansAutomatically();
       renderNotificationControl();
     }
@@ -1102,15 +1260,24 @@
     }
     if (!$('datesPanel').hidden) renderIslamicDates(localDay);
     checkPrayerReminders();
-    if (navigator.onLine && cfg.activeSource === 'moonsighting' &&
+    if (navigator.onLine && providerSelected() &&
         [...failedOnline.values()].some(at => Date.now() - at >= 120000)) loadComparison();
   }, 15000);
 
+  $('applySeasonalBackup')?.addEventListener('click',()=>{
+    cfg.highLatRule='tayba';cfg.migratedPreset=null;
+    store();render();renderMethodMigration();
+    $('settingsStatus').textContent=translate('Seasonal Tayba reference selected.');
+  });
+  $('applyRecommendedTiming').addEventListener('click',()=>{
+    cfg.activeSource='hybrid-red'; store(); render(); renderMethodMigration();
+    $('settingsStatus').textContent=translate('Recommended timing selected.');
+  });
   $('sourcePicker').addEventListener('click', e => {
     const btn = e.target.closest('button[data-source]');
     if (!btn || btn.disabled) return;
     cfg.activeSource = btn.dataset.source;
-    store(); render();
+    store(); render(); renderMethodMigration();
   });
 
   $('refreshSources').addEventListener('click', () => {
@@ -1123,7 +1290,6 @@
   const softNotes = [[660, 0, .42, .12], [830, .4, .55, .11]];
   const bellNotes = [[880, 0, .7, .15], [1320, .12, .65, .09]];
   const alignmentNotes = [[740, 0, .13, .08], [990, .14, .24, .10]];
-  const compassTickNotes = [[970, 0, .07, .11]];
   const isIOS = !native && (/iPhone|iPad|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const bundledAdhan = 'adhan-damascus';
@@ -1136,8 +1302,8 @@
   const recordings = new Map(), pendingRecordings = new Map();
   let repeatTimer = null;
   const chimeChoice = choice => choice === 'soft' || choice === 'bell';
-  let savedSound, customSoundRead, customUpdate = 0, lastAudioCacheAttempt = null, toastTimer, soundRequest = 0;
-  let locationSound = false, soundChoiceRevision = 0;
+  let savedSound, customUpdate = 0, lastAudioCacheAttempt = null, toastTimer, soundRequest = 0;
+  let locationSound = false;
 
   function audioDb() {
     return new Promise((resolve, reject) => {
@@ -1164,19 +1330,15 @@
       });
     } finally { db.close(); }
   }
-  function loadCustomSound() {
-    if (!customSoundRead) {
-      const update = customUpdate;
-      customSoundRead = audioData('read').then(blob => {
-        if (update !== customUpdate) return;
-        savedSound = blob;
-        $('savedAudioStatus').textContent = blob ? 'Saved locally · ' + (blob.size / 1048576).toFixed(1) + ' MB' :
-          cfg.soundChoice === 'custom' ? 'No custom sound found. Scheduled prayers use the backup adhan.' : 'No imported audio saved.';
-      }).catch(() => {
-        if (update === customUpdate) $('savedAudioStatus').textContent = 'Custom audio storage is unavailable.';
-      });
-    }
-    return customSoundRead;
+  async function loadCustomSound() {
+    const update = customUpdate;
+    try {
+      const blob = await audioData('read');
+      if (update !== customUpdate) return;
+      savedSound = blob;
+      $('savedAudioStatus').textContent = blob ? 'Saved locally · ' + (blob.size / 1048576).toFixed(1) + ' MB' :
+        'No imported audio saved.';
+    } catch { $('savedAudioStatus').textContent = 'Custom audio storage is unavailable.'; }
   }
   async function readStoredRecording(choice) {
     if (recordings.has(choice)) return recordings.get(choice);
@@ -1257,18 +1419,14 @@
     }
 
     status.textContent = 'Loading sound…';
-    const mayUseBackup = !fromTap && choice !== bundledAdhan &&
-      (choice === 'custom' || Object.hasOwn(ADHAN_RECORDINGS, choice));
+    const mayUseBackup = !isIOS && !fromTap && choice !== bundledAdhan && Object.hasOwn(ADHAN_RECORDINGS, choice);
     const active = () => request === soundRequest && canStart();
     const start = recording => audio.play(recording === 'custom' ? Promise.resolve(savedSound) : readRecording(recording),
       (fromTap && navigator.onLine) || recording === bundledAdhan ? ADHAN_RECORDINGS[recording] : null,
       fromTap, () => { status.textContent = 'Audio finished.'; }, active);
     try {
-      let recording = choice;
-      if (choice === 'custom') {
-        if (!savedSound) await loadCustomSound();
-        if (!savedSound) recording = bundledAdhan;
-      } else if (mayUseBackup && !await readStoredRecording(choice)) recording = bundledAdhan;
+      if (choice === 'custom' && !savedSound) throw Error('Import an audio file first.');
+      let recording = mayUseBackup && !await readStoredRecording(choice) ? bundledAdhan : choice;
       if (!active()) return false;
       let mode;
       try { mode = await start(recording); }
@@ -1292,37 +1450,22 @@
   $('customAudio').addEventListener('change', async () => {
     const file = $('customAudio').files?.[0];
     if (!file) return;
-    const update = ++customUpdate;
-    const startingChoice = soundChoiceRevision;
-    $('customAudio').value = '';
     if (!(file.type.startsWith('audio/') || /[.](mp3|m4a|wav|aac|ogg|flac)$/i.test(file.name)) || !file.size || file.size > 8 * 1048576) {
       $('soundStatus').textContent = 'Choose an audio file up to 8 MB.';
       return;
     }
+    const update = ++customUpdate;
     try {
-      const playable = await audio.canPlayFile(file);
-      if (update !== customUpdate) return;
-      if (!playable) {
-        $('soundStatus').textContent = 'Could not read this audio file. Your current sound is unchanged.';
-        return;
-      }
       await audioData('write', file);
       if (update !== customUpdate) return;
       savedSound = file;
-      $('savedAudioStatus').textContent = 'Saved locally · ' + (file.size / 1048576).toFixed(1) + ' MB';
-      if (startingChoice !== soundChoiceRevision) {
-        $('soundStatus').textContent = 'Audio imported. Your newer sound choice is still on.';
-        return;
-      }
       stopSound();
       cfg.soundChoice = 'custom';
       updateSoundControls();
-      const saved = store();
-      $('soundStatus').textContent = saved ? 'Sound saved. Tap Play sound to check it.' :
-        'Applied for this session only. Could not save settings.';
-    } catch {
-      if (update === customUpdate) $('soundStatus').textContent = 'Could not save the imported sound.';
-    }
+      $('savedAudioStatus').textContent = 'Saved locally · ' + (file.size / 1048576).toFixed(1) + ' MB';
+      $('soundStatus').textContent = 'Sound saved. Tap Play sound to check it.';
+      store();
+    } catch { $('soundStatus').textContent = 'Could not save the imported sound.'; }
   });
   $('clearAudio').addEventListener('click', async () => {
     const update = ++customUpdate;
@@ -1341,6 +1484,7 @@
     $('soundChoice').value = cfg.soundChoice;
     $('repeatChimeControl').hidden = !chimeChoice(cfg.soundChoice);
     $('repeatChime').checked = cfg.soundRepeat;
+    $('iosCustomTransfer').hidden = cfg.soundChoice!=='custom';
     $('customSoundPanel').open = cfg.soundChoice === 'custom';
     if (nativeReady) renderNotificationControl();
   }
@@ -1348,6 +1492,9 @@
   $('soundVolume').value = String(cfg.soundVolume);
   $('soundVolumeLabel').textContent = cfg.soundVolume + '%';
   $('iosVolumeNote').hidden = !isIOS;
+  $('iosClosedSetup').hidden = !isIOS;
+  $('iosUseScriptable').checked = cfg.iosUseScriptable===true;
+  $('iosUseScriptable').addEventListener('change',()=>{cfg.iosUseScriptable=$('iosUseScriptable').checked;store();renderNotificationControl();});
   $('soundVolume').addEventListener('input', () => {
     cfg.soundVolume = Number($('soundVolume').value);
     $('soundVolumeLabel').textContent = cfg.soundVolume + '%';
@@ -1359,25 +1506,12 @@
     store();
   });
   $('soundChoice').addEventListener('change', () => {
-    const control = $('soundChoice');
-    const choice = control.value;
-    if (choice === 'custom' && !savedSound) {
-      // Opening the picker is not a change to the sound. The file handler
-      // adopts a new sound only after it has been checked and saved.
-      control.value = cfg.soundChoice;
-      $('customSoundPanel').open = true;
-      $('soundStatus').textContent = 'Choose an audio file. Your current sound stays on until the import succeeds.';
-      $('customAudio').focus();
-      return;
-    }
     stopSound();
     native?.send('stopAdhan');
-    soundChoiceRevision++;
-    cfg.soundChoice = choice;
+    cfg.soundChoice = $('soundChoice').value;
     updateSoundControls();
-    const saved = store();
-    $('soundStatus').textContent = saved ? 'Sound saved. Tap Play sound to hear it.' :
-      'Applied for this session only. Could not save settings.';
+    store();
+    $('soundStatus').textContent = 'Sound saved. Tap Play sound to hear it.';
   });
   $('repeatChime').addEventListener('change', () => {
     cfg.soundRepeat = $('repeatChime').checked;
@@ -1393,6 +1527,14 @@
     stopSound();
     native?.send('stopAdhan');
     $('soundStatus').textContent = 'Sound stopped.';
+  });
+  $('iosSaveCustom').addEventListener('click',async()=>{
+    const sound=savedSound || await audioData('read').catch(()=>null);
+    if (!sound) { $('iosCopyStatus').textContent=translate('No imported audio saved.'); return; }
+    const ext=({'audio/mpeg':'mp3','audio/mp4':'m4a','audio/x-m4a':'m4a','audio/wav':'wav','audio/x-wav':'wav','audio/aac':'aac'})[sound.type]||'audio';
+    const url=URL.createObjectURL(sound);
+    const link=document.createElement('a');link.href=url;link.download='Salah-custom-adhan.'+ext;
+    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
   void loadCustomSound();
 
@@ -1505,13 +1647,14 @@
     const button = $('testNotification');
     button.hidden = permission === 'unavailable' || permission === 'denied';
     button.disabled = testingNotification;
-    button.textContent = permission === 'granted' ? 'Send test notification' : 'Allow notifications';
+    button.textContent = isIOS ? translate(permission === 'granted' ? 'Website banner test' : 'Allow website banners') : permission === 'granted' ? 'Send test notification' : 'Allow notifications';
+    if (isIOS && cfg.iosUseScriptable) button.hidden=true;
     const text = permission === 'denied' ? 'Allow Salah notifications in your device settings.' :
       permission !== 'unavailable' ? result :
       isIOS && !isStandalone() ? 'Open Salah from your Home Screen to allow notifications.' :
         'This browser can show reminders inside Salah.';
-    $('notificationStatus').textContent = text;
-    $('notificationStatus').hidden = !text;
+    $('notificationStatus').textContent = text || (isIOS && !cfg.iosUseScriptable && permission!=='unavailable' ? translate('This website test only works with Salah open. Use the test inside Scriptable to check lock-screen delivery.') : '');
+    $('notificationStatus').hidden = !$('notificationStatus').textContent;
   }
   async function showPhoneNotification(title, body, tag, silent, stillDue = () => true) {
     if (notificationPermission() !== 'granted') return false;
@@ -1669,9 +1812,11 @@
     $('reminderToast').hidden = true;
     if (repeatTimer !== null) stopSound();
   });
+  const canUseFallback = (key, place) => !navigator.onLine || failedOnline.has(cacheId('moonsighting', key, place));
   function collectPrayerAlerts(days, place = currentPlace) {
     return SalahAlerts.collect(days, {
-      getDay:key => getActiveDay(key, place), prayers, config:cfg, timetable:SalahTimetable
+      getDay:key => getActiveDay(key, place), allowFallback:key => canUseFallback(key, place),
+      prayers, config:cfg, timetable:SalahTimetable
     });
   }
   function syncAndroidPlan(now) {
@@ -1679,34 +1824,37 @@
     if (!nativeReady || !place || !cfg.useDeviceLocation) return;
     const { activeSource, ishaLimit, method, highLatRule, reminderEnabled, reminderLead, soundChoice } = cfg;
     const [fajrAngle, ishaAngle] = anglePair();
-    const settings = { activeSource, timeFormat:'12', ishaLimit, method, fajrAngle, ishaAngle, highLatRule,
+    const wireSource=activeSource==='hybrid-red'?'tayba':activeSource;
+    const settings = { activeSource:wireSource, ...(activeSource==='hybrid-red'?{calculationSource:activeSource}:{}), timeFormat:'12', ishaLimit, method, fajrAngle, ishaAngle, highLatRule,
       reminderEnabled, reminderLead, soundChoice, repeatChime:cfg.soundRepeat, mute:cfg.soundVolume === 0 };
-    const online = activeSource === 'moonsighting';
+    const online = activeSource === 'moonsighting', providerMode=online||activeSource==='hybrid-red';
     const today = dateParts(new Date(now), place.timeZone);
     const days = Array.from({ length:online ? 3 : 15 }, (_, i) => dayShift(today, i - 1));
-    const provider = online ? [...days, dayShift(today, 2)].map(key => {
-      const cached = readCached(activeSource, key, place);
+    const provider = providerMode ? [...days, dayShift(today, 2)].map(key => {
+      const cached = readCached('moonsighting', key, place);
       return cached?.retrievedAt || (canUseFallback(key, place) ? 'fallback' : 'pending');
     }) : [];
     const signature = JSON.stringify([place, settings, today, provider, cfg.language]);
     if (signature === lastPlanSignature) return;
     lastPlanSignature = signature;
-    const events = collectPrayerAlerts(days, place).filter(alert => alert.until > now)
-      .map(alert => SalahAlerts.androidEvent(alert, cfg));
+    const events = collectPrayerAlerts(days, place).filter(alert => alert.until > now && alert.kind!=='end')
+      .map(alert => {const e=SalahAlerts.androidEvent(alert,cfg);
+        return activeSource==='hybrid-red'?{...e,source:wireSource,calculationSource:activeSource}:e;});
     const widgetDays = days.flatMap(key => {
       const day = getActiveDay(key, place);
-      if (!day.valid || day.sourcePending) return [];
+      if (!day.valid) return [];
       return [{
         date:key,
         times:names.map(prayer => +day[prayer.key] || 0),
-        estimated:names.map(prayer => isEstimated(day, prayer.key)),
-        ishaEnd:ishaHasWindow(day) ? +ishaDeadline(day) || 0 : 0,
+        estimated:names.map(prayer => !!day.sourceFallback || isEstimated(day, prayer.key)),
+        ishaEnd:ishaHasWindow(day) ? +ishaDeadline(day) : 0,
         sunset:+(day.trueSunset || day.maghrib) || 0,
         hijri:SalahHijri.label(key, cfg.language),
         nextHijri:SalahHijri.label(dayShift(key, 1), cfg.language)
       }];
     });
-    const waitingProvider = provider.slice(1).includes('pending');
+    const waitingProvider = online && provider.slice(1).includes('pending');
+    diagnosticEvent('alarms-plan-sent');
     native.send('replacePlan', { place, settings, events, widgetDays, widgetPlace:displayLocation(place), waitingProvider, generatedAt:now });
   }
   function describePrayerAlert(alert, now) {
@@ -1715,27 +1863,31 @@
     const time = fmt(new Date(target)) + (estimated ? ' (' + translate('estimate') + ')' : '') + (day.sourceFallback ? ' · ' + translate('local calculation') : '');
     const ahead = Math.ceil((target - now) / minute);
     const minutes = ahead + (ahead === 1 ? ' minute' : ' minutes');
+    if (kind==='end') {
+      const title=alert.selectedThird?translate('Your selected Isha time ends in {minutes} min',{minutes:ahead}):event.key==='isha'?translate('Isha’s regular time ends in {minutes} min',{minutes:ahead}):
+        event.key==='asr'?translate('Asr: sunset in {minutes} min',{minutes:ahead}):
+        translate('{prayer} ends in {minutes} min',{prayer:translate(event.en),minutes:ahead});
+      const body=alert.before?translate('Next: {prayer} at {time}',{prayer:translate(alert.before.event.en),time:fmt(new Date(alert.before.target))}):time;
+      return {title,body,message:title+' · '+body};
+    }
     if (kind === 'third') {
-      const start = fmt(day.isha);
-      const end = fmt(ishaDeadline(day));
       let title, body;
       if (!day.isha || day.ishaOverlapsFajr) {
-        title = translate('Isha time unavailable');
-        body = translate('Check your prayer timetable for tonight.');
-      } else if (ishaConflict(day)) {
-        title = translate('Isha timetable conflict');
-        body = translate('Calculated start: {start}. Selected end: {end}. Check tonight’s timetable.', { start, end });
-      } else if (+day.isha >= target || now < +day.isha) {
-        title = translate('Isha starts at {time}', { time:start });
-        body = +day.isha > target || cfg.ishaLimit === 'third' ?
-          translate('The first third of the night ends at {time}.', { time }) :
-          translate('The preferred time for Isha begins at {time}.', { time });
+        title = 'Isha time unavailable';
+        body = 'Check your prayer timetable for tonight.';
       } else if (cfg.ishaLimit === 'third') {
-        title = translate('Isha time ends in {minutes}', { minutes:translate(minutes) });
-        body = translate('Your selected end time is {time}.', { time });
+        title = 'Isha time ends in ' + minutes;
+        body = +day.isha >= target ? 'Calculated Isha is at ' + fmt(day.isha) + ' · end time at ' + time + '.' :
+          'Your selected end time is ' + time + '.';
+      } else if (+day.isha > target) {
+        title = 'Isha begins later tonight';
+        body = 'Calculated Isha is at ' + fmt(day.isha) + ' · night marker at ' + time + '.';
+      } else if (+day.isha === target) {
+        title = 'Isha in ' + minutes;
+        body = time;
       } else {
-        title = translate('Preferred time for Isha begins in {minutes}', { minutes:translate(minutes) });
-        body = translate('The first third of the night ends at {time}.', { time });
+        title = 'Preferred time for Isha in ' + minutes;
+        body = 'From ' + time + ' if you’re able to delay Isha.';
       }
       return { title, body, message:title + ' · ' + body };
     }
@@ -1744,7 +1896,7 @@
       { title:event.en + ' begins', body:time, message:event.en + ' · ' + time };
   }
   async function deliverPrayerAlerts(alerts, now) {
-    markDelivered(alerts);
+    markDelivered(alerts.flatMap(a=>a.before?[a,a.before]:[a]));
     const messages = alerts.map(alert => describePrayerAlert(alert, now));
     showReminder(messages.map(message => translate(message.message)).join('\n'));
     const place = currentPlace;
@@ -1752,7 +1904,8 @@
     const soundAlert = alerts.find(alert => alert.kind === 'start') ||
       alerts.find(alert => SalahAlerts.isIshaReminderDuringPrayer(alert, now));
     if (native) {
-      native.send('markAlerts', { ids:alerts.map(alert => alert.id) });
+      const ids=alerts.filter(a=>a.kind!=='end').map(a=>a.id);
+      if(ids.length)native.send('markAlerts',{ids});
     }
     const played = soundAlert && cfg.soundChoice !== 'off' && cfg.soundVolume > 0 &&
       await playSound(prayerSound(soundAlert.event?.key || 'isha'), false, () => stillDue(soundAlert));
@@ -1764,6 +1917,7 @@
     const shown = await Promise.all(alerts.map((alert, i) => {
       const { title, body } = messages[i];
       const silent = cfg.soundVolume === 0 || !!played || (alert.kind === 'start' && cfg.soundChoice === 'off');
+      if (isIOS && cfg.iosUseScriptable && (alert.kind==='start'||alert.kind==='before'||alert.kind==='end')) return true;
       return showPhoneNotification(title, body, 'salah-reminder:' + alert.id, silent, () => stillDue(alert));
     }));
     if (!played && cfg.soundVolume > 0 && alerts.some((alert, i) => alert.kind !== 'start' && !shown[i] && stillDue(alert)))
@@ -1784,6 +1938,8 @@
     lastForegroundAudio = placeId;
     native.send('foregroundAudio', { ready, lat:currentPlace?.lat, lng:currentPlace?.lng });
   }
+  $('endReminderEnabled').checked=cfg.endReminderEnabled;
+  $('endReminderEnabled').addEventListener('change',()=>{cfg.endReminderEnabled=$('endReminderEnabled').checked;store();checkPrayerReminders();});
   $('reminderLead').value = String(cfg.reminderLead);
   $('reminderLead').disabled = !cfg.reminderEnabled;
   $('reminderEnabled').checked = cfg.reminderEnabled;
@@ -1802,16 +1958,18 @@
   function checkPrayerReminders() {
     clearTimeout(reminderTimer);
     if (document.hidden || !nativeVisible) return;
+    let endOnly=false;
     if (native) {
       syncAndroidPlan(Date.now());
       updateAndroidForegroundAudio();
-      if (!nativeStatus || (nativeStatus.notifications && nativeStatus.exact && !nativeStatus.error)) return;
+      endOnly=!nativeStatus || (nativeStatus.notifications && nativeStatus.exact && !nativeStatus.error);
     }
     if (!currentPlace) return;
     const now = Date.now(), today = todayKey();
     const days = [dayShift(today, -1), today, dayShift(today, 1)];
     refreshDeliveredAlerts(days);
-    const alerts = collectPrayerAlerts(days).filter(alert => alert.until > now && !deliveredAlerts.has(alert.id))
+    const pending=collectPrayerAlerts(days).filter(a=>a.until>now && !deliveredAlerts.has(a.id) && (!endOnly||a.kind==='end') && !(a.kind==='third' && cfg.ishaLimit==='third' && cfg.endReminderEnabled && a.day.isha && a.target-15*minute>=+a.day.isha));
+    const alerts=(endOnly?pending:SalahAlerts.forDisplay(pending))
       .sort((a, b) => a.at - b.at);
     const due = alerts.filter(alert => alert.at <= now);
     if (due.length) void deliverPrayerAlerts(due, now);
@@ -1824,65 +1982,67 @@
   const compassDirectionNames = ['N','North-north-east','North-east','East-north-east','E','East-south-east',
     'South-east','South-south-east','S','South-south-west','South-west','West-south-west','W','West-north-west','North-west','North-north-west'];
   const compassLetters = ['compassNorth', 'compassEast', 'compassSouth', 'compassWest'];
-  const compassFailureNotes = [[520, 0, .18, .13], [370, .21, .25, .13]];
+  // Android's prayer-audio slider must not silence the separate Compass feedback
+  // setting. The device media volume still controls the actual output.
+  const compassAudio = SalahAudio.create(100);
   const alignmentLimit = 2;
-  const levelLimit = Math.cos(25 * Math.PI / 180);
-  const androidLevelLimit = Math.cos(20 * Math.PI / 180);
-  const { createHeadingFilter, signedTurn, qiblaGeodesic, fieldLooksDistorted } = SalahCompass;
-  const headingFilter = createHeadingFilter(native ? 3 : 5);
-  let compassReading = null, magneticVariation = null, expectedMagneticStrength = null, alignmentChimed = false;
+  const nearFeedbackLimit = 5.5;
+  const tooth = [[1700, 0, .018, .19, .0015]];
+  const twoTeeth = [...tooth, [1420, .026, .015, .14, .0015]];
+  const nearNote = [[580, 0, .14, .105]];
+  const { signedTurn, qiblaGeodesic, androidHeadingTimeout } = SalahCompass;
+  const webHeading = native ? null : SalahCompass.createWebHeadingAdapter();
+  const guidanceNotice = SalahCompass.createGuidanceNotice();
+  const webArrival = native ? null : SalahCompass.createAndroidArrivalCue(alignmentLimit);
+  const webMark = native ? null : SalahCompass.createAlignmentIndicator(alignmentLimit);
+  const webNear = native ? null : SalahCompass.createAlignmentCue(nearFeedbackLimit,1.5,1100,100);
+  const webGuide = native ? null : SalahCompass.createTurnDetents(190);
+  const androidHeading = native ? SalahCompass.createAndroidHeadingGate() : null;
+  // The visible indicator already waits for a settled reading. Play the
+  // separate lock cue on the same qualified frame, not a second timer later.
+  const androidAlignment = native ? SalahCompass.createAndroidArrivalCue(alignmentLimit) : null;
+  const androidAlignmentMark = native ? SalahCompass.createAlignmentIndicator(alignmentLimit) : null;
+  const androidGuide = native ? SalahCompass.createTurnDetents() : null;
+  const androidNear = native ? SalahCompass.createAlignmentCue(nearFeedbackLimit, 1.5, 1000, 85) : null;
+  let guideHold = -Infinity;
+  let pulseUntil = -Infinity, compassFocused = !native;
+  let androidQiblaVisit = false;
+  // Android starts on entry. Keep the web button for browsers that require a
+  // user gesture to grant orientation access (including iOS Safari).
+  if (native) $('startCompass').hidden = true;
+  let compassReading = null, magneticVariation = null, magneticField = null;
   let lastQiblaPlace, qiblaTarget;
   let qiblaCompassOn = false, compassStarting = false, compassRun = 0;
-  let compassAudioReady = null, compassFailure = '', compassProblem = '';
+  let qiblaCheck = null, qiblaCheckTimer, qiblaCheckResult = null, qiblaCopyTimer, qiblaCopyAttempt = 0;
+  let compassAudioReady = null, compassFailure = '';
   let variationPromise = null, variationKey = '', variationFailed = false;
-  let headingTimer = null, compassProblemTimer = null;
-  let compassSource, headingExpired = false, lastQiblaReference;
+  let headingTimer = null;
+  let calibrationTimer = null, calibrationSince = null;
+  let headingExpired = false, lastQiblaReference, webPermission = 'unset';
+  const needsWebPermission = () => typeof window.DeviceOrientationEvent?.requestPermission === 'function';
   let lastCompassRotation = 0, compassPortrait = true, portraitReadyAt = 0;
-  let compassIssuesPlayed = new Set();
-  let compassCueDistance = null, compassTickAt = -Infinity;
-  function playCompassChime(notes) {
-    if (!cfg.qiblaSound) return;
-    if (audio.chime(notes)) return;
+  let audioRequested = false;
+  function syncWebSoundControl() {
+    if (native) return;
+    $('qiblaEnableSound').hidden = !cfg.qiblaSound || $('qiblaPanel').hidden || compassAudio.ready();
+    $('qiblaEnableSound').dataset.attempted = String(audioRequested);
+  }
+
+  function unlockWebCompassSound() {
+    if (native || !cfg.qiblaSound || document.hidden || $('qiblaPanel').hidden) return;
+    audioRequested = true;
     const run = compassRun;
-    const stillOnCompass = () => run === compassRun && cfg.qiblaSound && !$('qiblaPanel').hidden && !document.hidden;
-    void compassAudioReady?.then(async () => {
-      if (!stillOnCompass() || audio.chime(notes)) return;
-      if (await audio.unlock() && stillOnCompass()) audio.chime(notes);
+    compassAudioReady = compassAudio.unlock().then(ok => {
+      if (run === compassRun) syncWebSoundControl();
+      return ok;
     });
+    syncWebSoundControl();
   }
 
-  function cueCompassProgress(distance) {
-    if (distance === null || distance > 45 || distance <= alignmentLimit) {
-      compassCueDistance = null;
-      return;
-    }
-    const near = distance <= 15;
-    const step = near ? 2.5 : 5;
-    if (compassCueDistance === null || distance - compassCueDistance >= step) {
-      compassCueDistance = distance;
-      return;
-    }
-    const now = performance.now();
-    if (compassCueDistance - distance < step || now - compassTickAt < (near ? 190 : 310)) return;
-    compassCueDistance = distance;
-    compassTickAt = now;
-    if (!cfg.qiblaSound) return;
-    audio.chime(compassTickNotes);
-    if (native) native.send('compassTick');
-    else navigator.vibrate?.(12);
-  }
-
-  function announceCompassIssue(kind) {
-    if (compassIssuesPlayed.has(kind) || $('qiblaPanel').hidden || document.hidden) return;
-    compassIssuesPlayed.add(kind);
-    playCompassChime(compassFailureNotes);
-  }
-
-  function checkCompassProblem(problem) {
-    if (compassProblem === problem) return;
-    compassProblem = problem;
-    clearTimeout(compassProblemTimer);
-    if (problem) compassProblemTimer = setTimeout(() => announceCompassIssue(problem), 1400);
+  function playCompassChime(notes) {
+    if (!cfg.qiblaSound || (native && !compassFocused) || document.hidden || $('qiblaPanel').hidden) return false;
+    // Never schedule an old direction cue after a permission prompt.
+    return compassAudio.chime(notes);
   }
 
   function compassPoint(degrees, radius) {
@@ -1902,8 +2062,9 @@
   function resetMagneticCorrection() {
     variationKey = '';
     magneticVariation = null;
-    expectedMagneticStrength = null;
+    magneticField = null;
     variationFailed = false;
+    if (native && qiblaCompassOn) dropAndroidHeading('checking');
   }
 
   function renderQiblaReference(target) {
@@ -1918,7 +2079,29 @@
     $('qiblaPosition').textContent = displayLocation(currentPlace);
   }
 
-  function renderQibla() {
+  function syncCompassHelp(uncertain) {
+    const details = $('qiblaCalibration');
+    if (!qiblaCompassOn || !uncertain) {
+      clearTimeout(calibrationTimer);
+      calibrationTimer = calibrationSince = null;
+      if (!qiblaCompassOn) details.open = false;
+      details.hidden = !details.open;
+      return;
+    }
+    const now = performance.now();
+    calibrationSince ??= now;
+    const remaining = 1850 - (now - calibrationSince);
+    if (remaining <= 0 || details.open) {
+      details.hidden = false;
+    } else if (calibrationTimer === null) {
+      calibrationTimer = setTimeout(() => {
+        calibrationTimer = null;
+        renderQibla();
+      }, Math.ceil(remaining));
+    }
+  }
+
+  function renderQibla(afterHeading = false) {
     if (lastQiblaPlace !== currentPlace) {
       lastQiblaPlace = currentPlace;
       qiblaTarget = currentPlace && qiblaGeodesic(currentPlace.lat, currentPlace.lng);
@@ -1926,86 +2109,121 @@
     renderQiblaReference(qiblaTarget);
     if (!qiblaTarget) {
       $('qiblaTurnAngle').textContent = '—';
-      alignmentChimed = false;
-      checkCompassProblem('');
+      androidAlignment?.reset();
+      androidAlignmentMark?.reset();
+      androidGuide?.reset();
+      androidNear?.reset();
+      if (native) stopAndroidCues();
       return;
     }
     const heading = compassReading?.heading;
     const accuracy = compassReading?.accuracy;
     const knownAccuracy = Number.isFinite(accuracy) && accuracy >= 0;
-    const approximate = !knownAccuracy || accuracy > 10 || !compassReading?.levelKnown;
+    const canConfirmAlignment = compassReading?.confirmed === true;
     const correction = Number.isFinite(magneticVariation);
+    // Browser implementations of absolute orientation disagree about their
+    // north frame. Keep their midpoint in the display and no verified lock.
+    const northCorrection = !native && compassReading?.northFrame === 'unknown'
+      ? magneticVariation / 2 : magneticVariation;
     const validHeading = Number.isFinite(heading);
-    const live = qiblaCompassOn && validHeading && correction;
+    const nativeFresh = !native || (compassFocused && !document.hidden &&
+      performance.now() - compassReading?.arrival <= androidHeadingTimeout);
+    const live = qiblaCompassOn && validHeading && correction && nativeFresh;
     const waitingForHeading = (qiblaCompassOn || compassStarting) && !live;
-    if (live) lastCompassRotation = norm360(heading + magneticVariation);
-    const rotation = qiblaCompassOn ? lastCompassRotation : 0;
+    if (live) lastCompassRotation = norm360(heading + northCorrection);
+    const rotation = (native ? live : qiblaCompassOn) ? lastCompassRotation : 0;
     const direction = signedTurn(rotation, qiblaTarget.bearing);
     const difference = Math.abs(direction);
     const near = difference <= 15;
     // Round close readings up so the display agrees with the green threshold.
     const angle = near ? Math.ceil((difference - 1e-9) * 10) / 10 : Math.round(difference);
     const inRange = difference <= alignmentLimit + 1e-9;
-    const aligned = live && inRange;
+    const nearby = live && difference <= nearFeedbackLimit + 1e-9;
+    const rawDifference = Number.isFinite(compassReading?.rawHeading) && correction
+      ? Math.abs(signedTurn(norm360(compassReading.rawHeading + northCorrection), qiblaTarget.bearing)) : difference;
+    const centerDifference = native && live && Number.isFinite(compassReading.center)
+      ? Math.abs(signedTurn(norm360(compassReading.center + magneticVariation), qiblaTarget.bearing)) : difference;
+    const platformDifference = native && live && Number.isFinite(compassReading.platformHeading)
+      ? Math.abs(signedTurn(compassReading.platformHeading, qiblaTarget.bearing)) : 0;
+    const fusedDistance = compassReading?.checkedBy === 'fused' ?
+      SalahCompass.fusedAlignmentDistance(compassReading.fusedAsTrue, compassReading.fusedAsMagnetic,
+        compassReading.fusedError, qiblaTarget.bearing) : null;
+    const webError = !native && canConfirmAlignment && knownAccuracy ? accuracy : 0;
+    const steadyDistance = fusedDistance ?? (Math.max(difference, centerDifference, platformDifference) + webError);
+    const confirmRawDistance = fusedDistance ?? rawDifference;
+    const aligned = native ? androidAlignmentMark.check(compassReading?.time, steadyDistance,
+      live && canConfirmAlignment, compassReading?.steady, compassReading?.moving,
+      compassReading?.alignmentReady === true,confirmRawDistance) :
+      webMark.check(compassReading?.time, steadyDistance, live && canConfirmAlignment,
+        compassReading?.steady, false, compassReading?.alignmentReady, confirmRawDistance);
+
+    if (afterHeading === true && qiblaCheck) qiblaCheck.picture({
+      correction:correction ? 'ready' : variationFailed ? 'unavailable' : 'pending',
+      live, pointerWithin:live && inRange,
+      rawWithin:live && Number.isFinite(compassReading?.rawHeading) && rawDifference <= alignmentLimit + 1e-9,
+      centerWithin:live && Number.isFinite(compassReading?.center) && centerDifference <= alignmentLimit + 1e-9,
+      steady:compassReading?.steady === true, moving:compassReading?.moving === true,
+      confirmed:canConfirmAlignment, ready:compassReading?.alignmentReady === true,
+      exactRange:live && Math.max(steadyDistance,confirmRawDistance) <= alignmentLimit + 1e-9,
+      wasLatched:androidAlignment.latched(), confidenceWhy:compassReading?.confidenceWhy, green:aligned
+    });
     const turn = direction < 0 ? 'left' : 'right';
-    const jumped = qiblaCompassOn && !!compassReading?.jumped;
-    const problem = qiblaCompassOn && compassReading && !compassReading.tilted
-      ? (compassReading.interfered ? 'interference' :
-        jumped ? 'jump' : !validHeading ? 'accuracy' : !correction && variationFailed ? 'correction' : '')
-      : '';
-    checkCompassProblem(problem);
+    const reason = compassReading?.reason || '';
+    const jumped = qiblaCompassOn && (native ? reason === 'jump' : !!compassReading?.jumped);
+    const permissionNeeded = !native && needsWebPermission() && webPermission !== 'granted';
+    const note = guidanceNotice.read(performance.now(), compassFailure ? 'reference' :
+      permissionNeeded && !compassStarting ? 'permission' :
+      qiblaCompassOn && (reason === 'tilt' || reason === 'posture' || (compassReading?.levelKnown && compassReading.flatForAlignment === false)) ? 'posture' :
+      qiblaCompassOn && live && !canConfirmAlignment ? 'uncertain' :
+      qiblaCompassOn && !live && (headingExpired || jumped || !compassFocused || reason) ? 'waiting' : '');
 
     let state = 'reference', cue = '', mark = '', help = '';
     if (compassFailure) {
       state = 'weak'; cue = 'Compass unavailable'; mark = '!';
       help = compassFailure;
-    } else if (compassStarting || (qiblaCompassOn && !compassReading)) {
-      state = 'waiting'; cue = compassStarting ? 'Waiting for permission' : 'Finding your heading'; mark = '…';
-      help = headingExpired ? 'Move your phone a little and hold it still.' : 'Keep your phone flat.';
-    } else if (compassReading?.tilted) {
-      state = 'weak'; mark = '!';
-      cue = compassReading.portrait ? 'Hold your phone flat' : 'Turn your phone upright';
-      help = compassReading.portrait ? 'Keep the screen facing up.' : 'Use portrait orientation with the screen facing upwards.';
-    } else if (jumped) {
-      state = 'waiting'; cue = 'Compass is settling'; mark = '…';
-      help = 'Keep your phone flat and still. If it stays stuck, tap Restart compass.';
-    } else if (problem === 'interference') {
-      state = 'weak'; cue = 'Compass is settling'; mark = '!';
-      help = 'Keep your phone flat and still. If it keeps shifting, try taking off a magnetic case.';
-    } else if (problem) {
-      state = 'weak'; mark = '!';
-      cue = problem === 'accuracy' ? 'Compass is settling' : 'Compass direction unavailable';
-      help = problem === 'accuracy' ? 'Keep your phone flat and still.' :
-        'Use the true bearing below.';
+    } else if (note === 'permission') {
+      state = 'waiting'; cue = 'Allow compass access'; mark = '…';
+      help = 'The true bearing is available below.';
+    } else if (!live && (qiblaCompassOn || compassStarting)) {
+      state = 'waiting'; mark = '…';
+      cue = correction || !variationFailed ? 'Finding your heading' : 'Compass direction unavailable';
+      help = note === 'posture' ? 'Hold your phone with the screen facing up.' :
+        note === 'waiting' || variationFailed ? 'The true bearing is available below.' : '';
     } else if (live) {
-      state = aligned ? 'aligned' : near ? 'near' : 'turn';
-      cue = inRange ? (approximate || !aligned ? 'Approximate alignment' : 'Heading aligned') + ' · ' + angle + '° off' :
-        near ? 'A little to the ' + turn : 'Turn ' + turn + ' ' + angle + '°';
-      mark = inRange ? (aligned && !approximate ? '✓' : '≈') : direction < 0 ? '↶' : '↷';
-      help = !knownAccuracy ? 'Compass estimate' :
-        approximate ? 'Use this as a guide. The bearings are below.' :
-          native && inRange && !compassReading.steady ? 'Hold your phone flat and still.' : 'Hold your phone flat.';
-    } else if (qiblaCompassOn && !correction) {
-      state = 'waiting'; cue = 'Finding your heading'; mark = '…';
-      help = 'Keep your phone flat.';
+      const approxAligned = inRange && !aligned;
+      state = aligned ? 'aligned' : nearby ? 'close' : 'turn';
+      cue = aligned ? 'Heading aligned' + ' · ' + angle + '° off' :
+        approxAligned ? 'Approximate alignment' :
+        nearby ? 'Near the Qibla' + ' · ' + angle + '° off' : 'Turn ' + turn + ' ' + angle + '°';
+      mark = aligned ? '✓' : approxAligned ? '≈' : nearby ? '•' : direction < 0 ? '↶' : '↷';
+      help = note === 'posture' ? 'Hold your phone with the screen facing up.' :
+        note === 'uncertain' ? 'Compass direction is estimated. You can use the true bearing below.' : '';
     }
 
     const dial = $('qiblaDial'), status = $('qiblaAligned');
     dial.classList.toggle('live', live);
     dial.classList.toggle('aligned', aligned);
     dial.classList.toggle('waiting-for-heading', waitingForHeading);
+    dial.classList.toggle('estimated', live && !canConfirmAlignment);
     dial.dataset.state = status.dataset.state = state;
     status.hidden = !cue;
     $('qiblaCueMark').textContent = mark;
     if ($('qiblaCue').textContent !== translate(cue)) $('qiblaCue').textContent = translate(cue);
     if ($('qiblaAccuracy').textContent !== translate(help)) $('qiblaAccuracy').textContent = translate(help);
     $('qiblaAccuracy').hidden = !help;
-    $('qiblaTurnAngle').textContent = waitingForHeading ? '—' : (live ? angle : qiblaTarget.bearing.toFixed(1)) + '°';
+    if (native) syncCompassHelp(compassFocused && !canConfirmAlignment && (correction || !variationFailed));
+    const angleText = waitingForHeading || (live && inRange && !aligned) ? '—' :
+      (live ? angle : qiblaTarget.bearing.toFixed(1)) + '°';
+    if ($('qiblaTurnAngle').textContent !== angleText) $('qiblaTurnAngle').textContent = angleText;
     $('qiblaTurnLabel').textContent = live ? (inRange ? 'From Qibla' : 'Turn ' + turn) :
       waitingForHeading ? 'Compass is settling' : 'From true north';
-    if (qiblaCompassOn) $('startCompass').textContent = jumped ? 'Restart compass' : 'Stop compass';
-    $('qiblaPrecisionRow').hidden = !compassReading || compassReading.tilted || compassReading.interfered ||
-      jumped || (!knownAccuracy && validHeading);
+    if (!native) {
+      $('startCompass').hidden = !permissionNeeded || compassStarting;
+      $('startCompass').textContent = translate(webPermission === 'denied' ? 'Try compass access again' : 'Allow compass access');
+      syncWebSoundControl();
+    }
+    $('qiblaPrecisionRow').hidden = native ? !live || !['reported','platform','fused'].includes(compassReading?.checkedBy) || !knownAccuracy :
+      !compassReading || compassReading.tilted || compassReading.interfered || jumped || (!knownAccuracy && validHeading);
     $('qiblaPrecision').textContent = accuracy < 0 ? 'Uncalibrated' : knownAccuracy ?
       '±' + Math.ceil(accuracy) + '°' : 'Unavailable';
     $('compassTicks').setAttribute('transform', 'rotate(' + -rotation + ' 160 160)');
@@ -2020,16 +2238,70 @@
     $('qiblaArc').setAttribute('d', difference > alignmentLimit + 1e-9
       ? 'M160 ' + (160 - radius) + ' A' + radius + ' ' + radius + ' 0 0 ' + (direction < 0 ? 0 : 1) + ' ' + target : '');
 
-    const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden;
-    cueCompassProgress(feedbackActive ? difference : null);
-    if (!validHeading || (live && difference > alignmentLimit + 1)) alignmentChimed = false;
-    if (aligned && compassReading.steady && !alignmentChimed && !$('qiblaPanel').hidden && !document.hidden) {
-      playCompassChime(alignmentNotes);
-      if (cfg.qiblaSound) {
-        if (native) native.send('alignmentHaptic');
-        else navigator.vibrate?.([28, 45, 65]);
+    const feedbackActive = live && !$('qiblaPanel').hidden && !document.hidden && (!native || compassFocused);
+    if (native) {
+      const sample = compassReading;
+      const usable = feedbackActive && sample?.portrait && Number.isFinite(sample?.rawHeading);
+      const checkedDistance = usable ? steadyDistance : null;
+      const arrived = androidAlignment.check(sample?.time, checkedDistance, usable ? confirmRawDistance : null,
+        usable && canConfirmAlignment, usable && aligned && sample.steady && sample.alignmentReady, cfg.qiblaSound);
+      const close = androidNear.check(sample?.time, checkedDistance !== null && checkedDistance > alignmentLimit
+        ? checkedDistance : null, usable && canConfirmAlignment && (sample.checkedBy === 'reported' || sample.steady));
+      if (!usable || !cfg.qiblaSound) {
+        stopAndroidCues();
+        return;
       }
-      alignmentChimed = true;
+      // Latching an exact arrival must not silence the ordinary turn taps
+      // once a live heading has clearly moved away.
+      const guideAway = !androidAlignment.latched() ||
+        Math.min(checkedDistance,rawDifference) > alignmentLimit + 1;
+      let guideTeeth;
+      if (arrived) {
+        androidGuide.reset();
+        if (arrived === 'arrival') playCompassChime(alignmentNotes);
+        // Keep the cancellation/overlap windows in sync with CompassPulse.
+        pulseUntil = performance.now() + 288;
+        guideHold = sample.time + 305;
+        qiblaCheck?.feedback('exact-requests');
+        native.send('alignmentHaptic', { run:compassRun, time:sample.time, checkedBy:sample.checkedBy });
+      } else if (close && !inRange && !androidAlignment.latched()) {
+        androidGuide.reset();
+        playCompassChime(nearNote);
+        pulseUntil = performance.now() + 72;
+        guideHold = sample.time + 180;
+        qiblaCheck?.feedback('near-requests');
+        native.send('compassNear', { run:compassRun, time:sample.time, distance:checkedDistance, checkedBy:sample.checkedBy });
+      } else if ((guideTeeth = androidGuide.check(sample.time, sample.fusedEstimate ? sample.heading : sample.rawHeading,
+        sample.fusedEstimate ? difference : rawDifference,
+        sample.time >= guideHold && guideAway && rawDifference > alignmentLimit, sample.speed))) {
+        // At brisk speed two short teeth are audible; haptics get one clean tap
+        // so a slow actuator cannot turn it into a continuous buzz.
+        compassAudio.chime(guideTeeth === 2 ? twoTeeth : tooth);
+        pulseUntil = performance.now() + 23;
+        qiblaCheck?.feedback('turn-requests');
+        native.send('compassGuide', { run:compassRun, time:sample.time, distance:rawDifference });
+      }
+      return;
+    }
+    if (!feedbackActive || !cfg.qiblaSound || !compassAudio.ready()) {
+      webGuide.reset();
+      return;
+    }
+    const sample = compassReading, stamp = sample.time;
+    const arrived = webArrival.check(stamp,steadyDistance,confirmRawDistance,canConfirmAlignment,
+      aligned && sample.steady && sample.alignmentReady,true);
+    const nearbyCue = webNear.check(stamp,steadyDistance > alignmentLimit ? steadyDistance : null, sample.steady);
+    if (arrived === 'arrival') {
+      webGuide.reset();
+      playCompassChime(alignmentNotes);
+    } else if (nearbyCue && !inRange && !webArrival.latched()) {
+      webGuide.reset();
+      playCompassChime(nearNote);
+    } else {
+      const detents = webGuide.check(stamp,sample.rawHeading,rawDifference,
+        (!webArrival.latched() || Math.min(steadyDistance,rawDifference) > alignmentLimit+1) &&
+          rawDifference > alignmentLimit,sample.speed);
+      if (detents) playCompassChime(detents === 2 ? twoTeeth : tooth);
     }
   }
 
@@ -2050,12 +2322,12 @@
             !Number.isFinite(field.f) || field.f <= 0) throw Error('Model value');
         if (variationKey === key) {
           magneticVariation = field.declination;
-          expectedMagneticStrength = field.f / 1000;
+          magneticField = { strength:field.f / 1000, dip:field.inclination, declination:field.declination };
         }
       } catch {
         if (variationKey === key) {
           magneticVariation = null;
-          expectedMagneticStrength = null;
+          magneticField = null;
           variationFailed = true;
           variationKey = '';
         }
@@ -2074,7 +2346,7 @@
     if (compassPortrait !== portrait) {
       compassPortrait = portrait;
       portraitReadyAt = now + 250;
-      headingFilter.pause();
+      webHeading.reset();
       compassReading = { portrait, tilted:true };
       renderQibla();
     }
@@ -2086,113 +2358,203 @@
   function motionHandler(event) {
     const now = performance.now();
     if (!document.hidden && compassPortrait && now >= portraitReadyAt && !compassReading?.tilted) {
-      headingFilter.recordRotation(event.rotationRate?.alpha, now);
+      webHeading.recordRotation(event.rotationRate?.alpha, now);
     }
   }
 
   function orientationHandler(event) {
     if (!qiblaCompassOn || document.hidden || $('qiblaPanel').hidden) return;
-    const absolute = event.absolute === true || event.type === 'deviceorientationabsolute';
-    const webkit = Number.isFinite(event.webkitCompassHeading) || (!absolute && 'webkitCompassHeading' in event);
-    if (!webkit && !absolute) return;
-    const source = (webkit ? 'webkit:' : 'absolute:') + event.type;
-    if (compassSource && compassSource !== source) return;
-
     const now = performance.now();
     const portrait = checkScreenOrientation(now);
-    const levelKnown = Number.isFinite(event.beta) && Number.isFinite(event.gamma);
-    const tilted = !portrait || now < portraitReadyAt || (levelKnown && Math.cos(event.beta * Math.PI / 180) *
-      Math.cos(event.gamma * Math.PI / 180) < levelLimit);
-    const degrees = webkit ? event.webkitCompassHeading : event.alpha;
-    const heading = Number.isFinite(degrees) && degrees >= 0 && degrees <= 360
-      ? norm360(webkit ? degrees : -degrees) : null;
-    const accuracy = webkit && Number.isFinite(event.webkitCompassAccuracy) ? event.webkitCompassAccuracy : null;
-    readCompassHeading(heading, accuracy, portrait, levelKnown, tilted, now, source);
-  }
-  function readCompassHeading(heading, accuracy, portrait, levelKnown, tilted, now, source, interfered = false) {
-    const usable = !tilted && !interfered && Number.isFinite(heading) &&
-      (accuracy === null || (accuracy >= 0 && accuracy <= 20));
-    let filtered = { heading:null, steady:false };
-    if (usable) {
-      // The event sources can disagree. Keep the first usable stream until
-      // the user restarts, even when it briefly reports poor accuracy.
-      compassSource = source;
-      filtered = headingFilter.read(heading, now);
-    } else if (interfered) {
-      headingFilter.reset();
-    } else {
-      headingFilter.pause();
-    }
-    compassReading = { ...filtered, accuracy, portrait, levelKnown, tilted, interfered };
+    if (now < portraitReadyAt) return;
+    const sample = webHeading.read(event, now, portrait);
+    if (!sample) return;
+    compassReading = sample;
     headingExpired = false;
     clearTimeout(headingTimer);
+    const run = compassRun;
     headingTimer = setTimeout(() => {
+      if (run !== compassRun || !qiblaCompassOn) return;
       headingExpired = true;
-      if (!compassReading?.jumped && !compassReading?.tilted) compassReading = null;
-      headingFilter.pause();
+      compassReading = { reason:'stale',portrait };
+      webHeading.reset(); webMark.reset(); webGuide.reset(); compassAudio.stop();
       renderQibla();
-    }, 8000);
+    }, 1400);
     renderQibla();
   }
+
   let nativeCompassRotation;
+
+  function stopAndroidCues() {
+    androidAlignment.cancelRetry();
+    androidGuide.reset();
+    guideHold = -Infinity;
+    if (performance.now() < pulseUntil) native.send('cancelCompassPulse');
+    pulseUntil = -Infinity;
+    compassAudio.stop();
+  }
+
+  function dropAndroidHeading(reason, portrait) {
+    if (reason === 'stale') qiblaCheck?.reason('stale');
+    qiblaCheck?.interruption('reading');
+    androidHeading.pause(reason === 'invalid' ? 160 : 0);
+    stopAndroidCues();
+    compassReading = { reason, portrait };
+    renderQibla();
+  }
+
   function readAndroidCompass(sample) {
-    if (sample.run !== compassRun || !qiblaCompassOn || document.hidden || $('qiblaPanel').hidden) return;
+    if (sample.run !== compassRun || !qiblaCompassOn || !compassFocused ||
+        document.hidden || $('qiblaPanel').hidden) return;
+    qiblaCheck?.packet(sample);
     if (sample.status === 'missing') {
       failCompass('This phone gives no compass heading. Use the bearing below.');
       return;
     }
+    if (sample.status === 'quality') {
+      const rotationOnly = sample.input === 'rotation' && sample.noContact !== true;
+      androidHeading.unconfirm(sample.input, sample.noContact === true);
+      if (compassReading?.confirmed && !(rotationOnly && compassReading.checkedBy === 'magnetic')) {
+        qiblaCheck?.interruption('confidence','advice');
+        stopAndroidCues();
+        compassReading = { ...compassReading, confirmed:false };
+        renderQibla();
+      }
+      return;
+    }
+    if (sample.status === 'invalid') {
+      dropAndroidHeading('invalid');
+      return;
+    }
     if (sample.status === 'motion') {
-      if (compassPortrait && sample.time >= portraitReadyAt && !compassReading?.tilted)
-        headingFilter.recordRotation(sample.rate, sample.time);
+      androidHeading.recordRotation(sample.rate, sample.time);
       return;
     }
     if (sample.status !== 'heading') return;
-    const { heading, accuracy, portrait, level, time, rotation, fieldMicrotesla } = sample;
-    if (nativeCompassRotation !== undefined && nativeCompassRotation !== rotation) {
-      headingFilter.reset();
-      portraitReadyAt = time + 250;
-    }
+    const { accuracy, portrait, rotation } = sample;
+    if (nativeCompassRotation !== undefined && nativeCompassRotation !== rotation)
+      dropAndroidHeading('tilt', portrait);
     nativeCompassRotation = rotation;
-    compassPortrait = portrait;
-    const levelKnown = Number.isFinite(level);
-    const tilted = !portrait || time < portraitReadyAt || (levelKnown && level < androidLevelLimit);
-    const interfered = fieldLooksDistorted(fieldMicrotesla, expectedMagneticStrength);
-    readCompassHeading(heading, accuracy, portrait, levelKnown, tilted, time, 'android', interfered);
+    const arrival = performance.now();
+    const reading = androidHeading.read(sample, arrival, magneticField, qiblaCheck?.gates);
+    if (reading.ignored) { qiblaCheck?.reason('ignored'); return; }
+    qiblaCheck?.reason(reading.reason);
+    compassReading = { ...reading, arrival, accuracy:reading.platformAccuracy ?? (reading.checkedBy === 'fused' ? reading.fusedError : accuracy), portrait, levelKnown:true };
+    clearTimeout(headingTimer);
+    headingTimer = setTimeout(() => {
+      if (qiblaCompassOn) dropAndroidHeading('stale', portrait);
+    }, androidHeadingTimeout);
+    renderQibla(true);
+  }
+
+  function showQiblaCheckStatus(message = '') {
+    $('qiblaCheckStatus').textContent = translate(message);
+    $('qiblaCheckStatus').hidden = !message;
+  }
+
+  function resetQiblaCheck() {
+    clearTimeout(qiblaCheckTimer);
+    clearTimeout(qiblaCopyTimer);
+    qiblaCopyAttempt++;
+    qiblaCheck = qiblaCheckResult = null;
+    $('qiblaCheckText').value = '';
+    $('qiblaCheckResult').hidden = true;
+    $('runQiblaCheck').textContent = translate('Run 8-second check');
+    showQiblaCheckStatus();
+  }
+
+  function qiblaCheckEligible() {
+    return qiblaCompassOn && compassFocused && nativeVisible && !document.hidden &&
+      !$('qiblaPanel').hidden && $('qiblaCalibration').open;
+  }
+
+  if (native && window.SalahCompassCheck && $('qiblaCheck')) {
+    $('qiblaCheck').hidden = false;
+    $('qiblaCalibration').addEventListener('toggle', () => {
+      if (!$('qiblaCalibration').open && qiblaCheck) resetQiblaCheck();
+    });
+    $('runQiblaCheck').addEventListener('click', event => {
+      if (!event.isTrusted || !qiblaCheckEligible()) return;
+      if (qiblaCheck) { resetQiblaCheck(); return; }
+      resetQiblaCheck();
+      const run = compassRun;
+      qiblaCheck = SalahCompassCheck.create();
+      if (cfg.qiblaSound) qiblaCheck.feedback('enabled');
+      $('runQiblaCheck').textContent = translate('Cancel check');
+      showQiblaCheckStatus('Checking… Keep the phone flat and still.');
+      qiblaCheckTimer = setTimeout(() => {
+        if (!qiblaCheck || compassRun !== run || !qiblaCheckEligible()) { resetQiblaCheck(); return; }
+        qiblaCheckResult = qiblaCheck.counts();
+        qiblaCheck = null;
+        $('qiblaCheckText').value = SalahCompassCheck.summary(SalahBuild.versionName, qiblaCheckResult);
+        $('qiblaCheckResult').hidden = false;
+        $('runQiblaCheck').textContent = translate('Run 8-second check');
+        showQiblaCheckStatus('Summary ready. Review it, then copy it if you want to share it.');
+      }, 8000);
+    });
+    const manual = 'Could not copy automatically. You can select and copy the summary below.';
+    $('copyQiblaCheck').addEventListener('click', event => {
+      if (!event.isTrusted || !qiblaCheckResult || !qiblaCheckEligible()) return;
+      clearTimeout(qiblaCopyTimer);
+      const attempt = ++qiblaCopyAttempt;
+      native.send('copyQiblaCheck', { attempt, counts:qiblaCheckResult });
+      qiblaCopyTimer = setTimeout(() => {
+        if (attempt === qiblaCopyAttempt && qiblaCheckResult) showQiblaCheckStatus(manual);
+      }, 1200);
+    });
+    native.on('qiblaCheckCopy', result => {
+      if (result.attempt !== qiblaCopyAttempt || !qiblaCheckResult) return;
+      clearTimeout(qiblaCopyTimer);
+      showQiblaCheckStatus(result.copied ? 'Summary copied. Nothing was sent.' : manual);
+    });
   }
 
   function endCompassReading() {
     clearTimeout(headingTimer);
-    compassCueDistance = null;
-    compassTickAt = -Infinity;
-    checkCompassProblem('');
+    clearTimeout(calibrationTimer);
+    calibrationTimer = calibrationSince = null;
+    if (native) {
+      if ($('qiblaCheck')) resetQiblaCheck();
+      $('qiblaCalibration').open = false;
+      $('qiblaCalibration').hidden = true;
+    }
+    guidanceNotice.reset();
     window.removeEventListener('deviceorientation', orientationHandler);
     window.removeEventListener('deviceorientationabsolute', orientationHandler);
     window.removeEventListener('devicemotion', motionHandler);
     window.removeEventListener('orientationchange', screenOrientationHandler);
     window.screen.orientation?.removeEventListener('change', screenOrientationHandler);
-    native?.send('stopCompass');
+    pulseUntil = -Infinity;
+    androidAlignment?.reset();
+    androidAlignmentMark?.reset();
+    androidGuide?.reset();
+    androidNear?.reset();
+    androidHeading?.reset();
+    guideHold = -Infinity;
+    if (native) {
+      compassAudio.stop();
+      native.send('stopCompass');
+    }
     qiblaCompassOn = false;
     compassStarting = false;
     compassReading = null;
-    compassSource = undefined;
+
     nativeCompassRotation = undefined;
-    headingFilter.reset();
+    webHeading?.reset(); webArrival?.reset(); webMark?.reset(); webNear?.reset(); webGuide?.reset();
+    compassAudio.stop();
     lastCompassRotation = portraitReadyAt = 0;
     headingExpired = false;
-    alignmentChimed = false;
   }
   function stopCompass() {
     compassRun++;
     endCompassReading();
     compassFailure = '';
-    $('startCompass').textContent = 'Start compass';
+
     renderQibla();
   }
   function failCompass(message) {
     endCompassReading();
     compassFailure = message;
-    $('startCompass').textContent = 'Try compass again';
-    announceCompassIssue('unavailable');
     renderQibla();
   }
 
@@ -2203,66 +2565,109 @@
     return heading.status === 'fulfilled' && (heading.value === undefined || heading.value === 'granted');
   }
 
-  $('startCompass').addEventListener('click', async () => {
-    const restart = qiblaCompassOn && compassReading?.jumped;
-    if (qiblaCompassOn || compassStarting) {
-      stopCompass();
-      if (!restart) return;
+  function maybeStartAndroidCompass() {
+    if (!native || !nativeReady || !nativeVisible || !compassFocused || document.hidden ||
+        !androidQiblaVisit || !cfg.permissionSetupDone ||
+        !currentPlace || compassFailure || qiblaCompassOn || compassStarting) return;
+    const run = ++compassRun;
+    qiblaCompassOn = true;
+
+    if (cfg.qiblaSound) compassAudioReady = compassAudio.resume();
+    native.send('startCompass', { run });
+    headingTimer = setTimeout(() => {
+      if (run === compassRun && qiblaCompassOn && !compassReading) dropAndroidHeading('stale');
+    }, 1700);
+    renderQibla();
+    void loadVariation().then(renderQibla);
+  }
+
+  function unlockAndroidCompassAudio() {
+    if (native && androidQiblaVisit && !document.hidden && cfg.qiblaSound)
+      compassAudioReady = compassAudio.unlock();
+  }
+
+  // A native deep link needs no motion prompt. A deliberate tap on the dial
+  // still unlocks WebView audio on devices that require a web user gesture.
+  if (native) $('qiblaPanel').addEventListener('click', event => {
+    if (event.isTrusted && qiblaCompassOn && !event.target.closest('#qiblaChime'))
+      unlockAndroidCompassAudio();
+  });
+
+  function startWebCompass(run) {
+    if (run !== compassRun || $('qiblaPanel').hidden || document.hidden) return;
+    compassStarting = false;
+    qiblaCompassOn = true;
+    compassPortrait = portraitScreen();
+    if (!compassPortrait) compassReading = { portrait:false, tilted:true };
+    window.addEventListener('deviceorientation', orientationHandler);
+    window.addEventListener('deviceorientationabsolute', orientationHandler);
+    window.addEventListener('devicemotion', motionHandler);
+    window.addEventListener('orientationchange', screenOrientationHandler);
+    window.screen.orientation?.addEventListener('change', screenOrientationHandler);
+    headingTimer = setTimeout(() => {
+      if (run === compassRun && qiblaCompassOn && !Number.isFinite(compassReading?.heading)) {
+        headingExpired = true;
+        compassReading = { reason:'stale',portrait:compassPortrait };
+        renderQibla(); // Remain able to recover if the provider starts late.
+      }
+    }, 4200);
+    renderQibla();
+    void loadVariation().then(renderQibla);
+  }
+
+  async function maybeStartWebCompass(fromUser, retry = false) {
+    if (native || $('qiblaPanel').hidden || document.hidden || qiblaCompassOn || compassStarting) return;
+    if (typeof DeviceOrientationEvent === 'undefined' || !window.isSecureContext) {
+      compassFailure = 'The true bearing is available below.';
+      renderQibla();
+      return;
+    }
+    if (needsWebPermission() && webPermission !== 'granted' && (!fromUser || webPermission === 'denied' && !retry)) {
+      renderQibla();
+      return;
     }
     const run = ++compassRun;
     compassFailure = '';
-    compassIssuesPlayed = new Set();
-    compassAudioReady = cfg.qiblaSound ? audio.unlock() : null;
-    if (native) {
-      qiblaCompassOn = true;
-      native.send('startCompass', { run });
-      headingTimer = setTimeout(() => {
-        if (qiblaCompassOn && !compassReading)
-          failCompass('The phone sent no compass heading. Use the bearing below.');
-      }, 4500);
-      renderQibla();
-      void loadVariation().then(renderQibla);
-      return;
-    }
-    if (typeof DeviceOrientationEvent === 'undefined' || !window.isSecureContext) {
-      failCompass('Use the bearing below, or open Salah over HTTPS on a phone with a compass.');
+    if (!needsWebPermission() || webPermission === 'granted') {
+      startWebCompass(run);
       return;
     }
     compassStarting = true;
-    $('startCompass').textContent = 'Cancel';
     renderQibla();
     try {
       const allowed = await requestCompassAccess();
-      if (run !== compassRun || $('qiblaPanel').hidden || document.hidden) return;
-      if (!allowed) {
-        failCompass('Motion access was denied. Use the bearing below.');
-        return;
+      webPermission = allowed ? 'granted' : 'denied';
+      if (run !== compassRun) return;
+      if (allowed) startWebCompass(run);
+      else {
+        compassStarting = false;
+        renderQibla();
       }
-      compassStarting = false;
-      qiblaCompassOn = true;
-      compassPortrait = portraitScreen();
-      if (!compassPortrait) compassReading = { portrait:false, tilted:true };
-      window.addEventListener('deviceorientation', orientationHandler);
-      window.addEventListener('deviceorientationabsolute', orientationHandler);
-      window.addEventListener('devicemotion', motionHandler);
-      window.addEventListener('orientationchange', screenOrientationHandler);
-      window.screen.orientation?.addEventListener('change', screenOrientationHandler);
-      headingTimer = setTimeout(() => {
-        if (qiblaCompassOn && !compassReading)
-          failCompass('The phone sent no compass heading. Use the bearing below.');
-      }, 4500);
-      renderQibla();
-      void loadVariation().then(renderQibla);
     } catch {
-      if (run === compassRun) failCompass('The phone could not give compass access. Use the bearing below.');
+      if (run === compassRun) {
+        webPermission = 'denied';
+        compassStarting = false;
+        renderQibla();
+      }
     }
-  });
+  }
+  if (!native) {
+    $('startCompass').addEventListener('click', () => void maybeStartWebCompass(true,true));
+    $('qiblaEnableSound').addEventListener('click', unlockWebCompassSound);
+  }
 
   $('qiblaChime').checked = cfg.qiblaSound;
   $('qiblaChime').addEventListener('change', () => {
     cfg.qiblaSound = $('qiblaChime').checked;
     store();
-    if (cfg.qiblaSound) compassAudioReady = audio.unlock();
+    if (cfg.qiblaSound) {
+      if (native) compassAudioReady = compassAudio.unlock();
+      else unlockWebCompassSound();
+    } else {
+      if (native) stopAndroidCues();
+      else { compassAudio.stop(); webGuide.reset(); }
+    }
+    syncWebSoundControl();
   });
 
   const fastingLabels = { fasted:'Fasted', due:'Missed', 'made-up':'Made up', 'make-up':'Make-up fast' };
@@ -2396,10 +2801,12 @@
     $('occasionDialogRuling').textContent = ruling;
     $('occasionDialogRuling').dataset.kind = kind;
     $('occasionNotes').innerHTML = notes.map(note => `<p>${note}</p>`).join('');
-    $('occasionEvidence').innerHTML = sources.map(({ name, arName, url, arabic, meaning }) => `
+    if (id === 'ramadan') $('occasionNotes').append(SalahLearn.fastingGuide(isArabic, true));
+    $('occasionEvidence').innerHTML = sources.map(({ name, arName, url, arabic, meaning, pronunciation }) => `
       <div class="occasion-source">
         <a href="${url}" target="_blank" rel="noopener noreferrer">${isArabic ? arName || SalahLocale.arabicReference(name) : name}</a>
         ${arabic ? `<blockquote lang="ar" dir="rtl">${arabic}</blockquote>` : ''}
+        ${!isArabic && pronunciation ? '<p class="lesson-pronunciation" lang="en-GB" dir="ltr">' + pronunciation + '</p>' : ''}
         ${isArabic ? '' : '<p>' + meaning + '</p>'}
       </div>`).join('');
     $('occasionViews').replaceChildren(...(comparisons?.length ? [SalahLearn.renderComparisons(comparisons, isArabic)] : []));
@@ -2448,8 +2855,7 @@
     const date = dateAtNoonUTC(fastingKey), today = todayKey();
     const { entries:fastingRecords, counts } = fastingLog;
     const totals = { ...emptyCounts, ...counts };
-    const completedDates = Object.fromEntries(Object.entries(fastingRecords).filter(([key]) => key <= today));
-    const { fasted, due, coveredDates, undatedDue } = fastingBalance(completedDates, totals);
+    const { fasted, due, coveredDates, undatedDue } = fastingBalance(fastingRecords, totals);
     const markForDate = key => coveredDates.has(key) ? 'made-up' : fastingRecords[key] || '';
     for (const [key, input] of Object.entries(countInputs)) {
       if (input !== document.activeElement) input.value = totals[key];
@@ -2520,16 +2926,14 @@
     badge.textContent = fastingLabels[mark] || '';
     badge.dataset.status = mark;
     badge.hidden = !mark;
-    const future = fastingKey > today;
-    $('fastingQuestion').hidden = future || !!mark;
-    $('fastingFutureHint').hidden = !future;
-    $('fastingMadeUp').hidden = future || mark !== 'due';
+    $('fastingQuestion').hidden = !!mark;
+    $('fastingMadeUp').hidden = mark !== 'due';
     const makeUpAction = $('logFastingMakeUp');
-    makeUpAction.hidden = future || (!!mark && mark !== 'fasted' && mark !== 'make-up');
+    makeUpAction.hidden = mark !== 'make-up' && (fastingKey > today || (!!mark && mark !== 'fasted'));
     makeUpAction.textContent = mark === 'make-up' ? 'Change to a regular fast' : 'Log as a make-up fast';
     makeUpAction.dataset.fastStatus = mark === 'make-up' ? 'fasted' : 'make-up';
     $('clearFastingEntry').hidden = !mark;
-    if (cfg.activeSource === 'moonsighting' && navigator.onLine) void fetchOnline(cfg.activeSource, fastingKey);
+    if (providerSelected() && navigator.onLine) void fetchOnline('moonsighting',fastingKey);
   }
 
   function selectFastingDate(key, focus = false) {
@@ -2578,7 +2982,6 @@
     const button = event.target.closest('[data-fast-status]');
     if (!button || button.closest('[hidden]')) return;
     const mark = button.dataset.fastStatus;
-    if (mark && fastingKey > todayKey()) return;
     const updated = readFastingLog();
     if (mark) updated.entries[fastingKey] = mark;
     else delete updated.entries[fastingKey];
@@ -2652,16 +3055,9 @@
       const current = readFastingLog();
       const restored = { ...entries, ...current.entries };
       const added = Object.keys(restored).length - Object.keys(current.entries).length;
-      const countKeys = Object.keys(emptyCounts);
-      const hasLocalCounts = countKeys.some(key => (current.counts?.[key] ?? 0) > 0);
-      const takesBackupCounts = !!counts && !hasLocalCounts;
-      const countConflict = counts && hasLocalCounts &&
-        countKeys.some(key => (current.counts?.[key] ?? 0) !== (counts[key] ?? 0));
-      writeFastingLog({ entries:restored, counts:takesBackupCounts ? counts : current.counts });
-      const restoredText = 'Restored ' + added + ' ' + (added === 1 ? 'entry' : 'entries') +
-        (takesBackupCounts ? ' and undated counts.' : '.');
-      status.textContent = translate(restoredText) + (countConflict ?
-        ' ' + translate('Kept your current undated counts because the backup has different totals.') : '');
+      writeFastingLog({ entries:restored, counts:current.counts || counts || null });
+      status.textContent = 'Restored ' + added + ' ' + (added === 1 ? 'entry' : 'entries') +
+        (counts && !current.counts ? ' and undated counts.' : '.');
     } catch {
       status.textContent = 'Could not restore the fasting log.';
     }
@@ -2669,12 +3065,16 @@
 
   const screenIds = {today:'today', qibla:'qiblaPanel', fasting:'fastingPanel', dates:'datesPanel', learn:'learnPanel',
     sounds:'soundPanel', settings:'settingsDialog'};
-  function showScreen(target) {
+  function showScreen(target, fromUser = false) {
     if (target === 'compare') {
       target = 'settings';
       $('comparisonPanel').open = true;
     }
     if (!Object.hasOwn(screenIds, target)) target = 'today';
+    if (native && androidQiblaVisit !== (target === 'qibla')) {
+      androidQiblaVisit = target === 'qibla';
+      compassFailure = '';
+    }
     for (const [name,id] of Object.entries(screenIds)) {
       $(id).hidden = name !== target;
     }
@@ -2695,6 +3095,10 @@
     if (target === 'fasting') renderFasting();
     if (target === 'dates') renderIslamicDates(todayKey());
     if (target === 'qibla') {
+      if (fromUser) unlockAndroidCompassAudio();
+      maybeStartAndroidCompass();
+      void maybeStartWebCompass(fromUser);
+      if (fromUser) unlockWebCompassSound();
       renderQibla();
       void loadVariation().then(renderQibla);
     } else if (qiblaCompassOn || compassStarting) stopCompass();
@@ -2709,6 +3113,7 @@
   }
   $('openRemembrance').addEventListener('click', () => openRemembrance());
   $('openGeneralRemembrance').addEventListener('click', () => openRemembrance('general'));
+  $('openOccasionRemembrance').addEventListener('click', () => openRemembrance('occasions'));
   function openWidgetScreen(screen) {
     const reader = /^remembrance(?:-(morning|evening|general)(?:\/([a-z0-9-]{1,40}))?)?$/.exec(screen);
     if (reader) {
@@ -2717,7 +3122,7 @@
       openRemembrance(reader[1], reader[2]);
       return true;
     }
-    if (screen !== 'today') return false;
+    if (screen !== 'today' && screen !== 'qibla') return false;
     showScreen(screen);
     return true;
   }
@@ -2727,7 +3132,7 @@
   window.addEventListener('hashchange', openRemembranceLink);
   document.querySelector('.app-dock').addEventListener('click', e => {
     const button = e.target.closest('button[data-screen-target]');
-    if (button) showScreen(button.dataset.screenTarget);
+    if (button) showScreen(button.dataset.screenTarget, e.isTrusted);
   });
   document.querySelector('.app-dock').addEventListener('keydown',e=>{
     const controls=[...document.querySelectorAll('.app-dock button')];
@@ -2735,7 +3140,7 @@
     if(idx<0||!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
     e.preventDefault();
     const next=e.key==='Home'?0:e.key==='End'?controls.length-1:(idx+((e.key==='ArrowRight') !== isArabic ? 1 : -1)+controls.length)%controls.length;
-    controls[next].tabIndex=0;controls[next].focus();showScreen(controls[next].dataset.screenTarget);
+    controls[next].tabIndex=0;controls[next].focus();showScreen(controls[next].dataset.screenTarget, e.isTrusted);
   });
   document.querySelector('.brand').addEventListener('click', event => {
     event.preventDefault();
@@ -2753,10 +3158,11 @@
     store();
     permissionSetup.close();
     renderLocationState();
+    maybeStartAndroidCompass();
     if (!useDevice) return;
     void audio.unlock();
     try {
-      if (requestingLaunchMotion) await requestCompassAccess();
+      if (requestingLaunchMotion) webPermission = (await requestCompassAccess()) ? 'granted' : 'denied';
     } catch {
       // Start compass remains available for retrying from the Qibla screen.
     } finally {
@@ -2843,6 +3249,17 @@
     document.addEventListener('visibilitychange', showAccessRecovery);
     native.on('location', trackAndroidPosition);
     native.on('compass', readAndroidCompass);
+    native.on('alignmentHapticResult', result => {
+      if (result.run === compassRun && qiblaCompassOn && compassFocused && cfg.qiblaSound &&
+          !document.hidden && !$('qiblaPanel').hidden)
+        androidAlignment.acknowledge(result.time, result.recheck);
+    });
+    native.on('compassFocus', message => {
+      const focused = message.focused === true;
+      compassFocused = focused;
+      if (focused) maybeStartAndroidCompass();
+      else if (qiblaCompassOn) stopCompass();
+    });
     native.on('scheduleStatus', status => {
       if ((status.wake?.playback && !nativeStatus?.wake?.playback) ||
           (status.adhanPlaying && !nativeStatus?.adhanPlaying)) stopSound();
@@ -2872,6 +3289,7 @@
         pauseLocationAndCompass();
       } else {
         startTracking();
+        maybeStartAndroidCompass();
         checkPrayerReminders();
         cacheAdhansAutomatically();
         showAccessRecovery();
@@ -2895,19 +3313,13 @@
   if (!openRemembranceLink()) showScreen(location.hash.slice(1));
   cacheAdhansAutomatically();
 
-  window.addEventListener('online', () => {
-    $('offlineIndicator').hidden = true;
-    // Retry promptly without making a working fallback provisional again.
-    for (const id of failedOnline.keys()) failedOnline.set(id, 0);
-    loadComparison();
-    void cacheAdhansAutomatically();
-  });
+  window.addEventListener('online', () => { $('offlineIndicator').hidden=true; failedOnline.clear(); loadComparison(); void cacheAdhansAutomatically(); });
   window.addEventListener('offline', () => { $('offlineIndicator').hidden=false; render(); });
 
   renderQibla();
   if (!native && 'serviceWorker' in navigator && location.protocol !== 'file:')
     navigator.serviceWorker.register('./sw.js', { updateViaCache:'none' }).catch(() => {});
-  render(); startTracking();
+  initTimingDiagnosticUI(); render(); startTracking();
   if (!cfg.permissionSetupDone && (canUseLocation || canAskForMotion) && typeof permissionSetup.showModal === 'function') {
     $('permissionLocation').hidden = !canUseLocation;
     $('permissionMotion').hidden = !canAskForMotion;

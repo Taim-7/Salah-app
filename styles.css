@@ -229,7 +229,7 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
 .settings-comparison[open] > summary { margin-bottom: 13px; }
 .compare-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .compare-controls > button { flex: 0 0 auto; }
-.source-picker { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.source-picker { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .source-choice { background: var(--shade); color: var(--ink); text-align: left; border: 1px solid var(--line); border-radius: var(--inset-radius); min-height: 63px; padding: 9px 8px; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
 .source-choice.chosen { background: var(--accent-deep); border-color: var(--accent); }
 .source-radio { border: 1px solid var(--line); border-radius: 100%; color: var(--accent); display: grid; place-items: center; width: 14px; height: 14px; flex: 0 0 14px; font-size: 9px; margin-top: 1px; }
@@ -263,7 +263,7 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
 .qibla-panel {
   --qibla-turn: #ff8589;
   --qibla-near: #f1c56d;
-  --qibla-aligned: #72dca3;
+  --qibla-aligned: #8ae7b0;
   --qibla-face: var(--raised);
   --qibla-edge: var(--bg);
   --qibla-line: var(--line);
@@ -276,7 +276,7 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
 .compass-chime input { margin: 0; appearance: auto; }
 :is(.compass-status, .compass-outer) { --guide-signal: var(--accent); }
 :is(.compass-status, .compass-outer)[data-state="turn"] { --guide-signal: var(--qibla-turn); }
-:is(.compass-status, .compass-outer):is([data-state="near"], [data-state="weak"]) { --guide-signal: var(--qibla-near); }
+:is(.compass-status, .compass-outer):is([data-state="near"], [data-state="close"], [data-state="weak"]) { --guide-signal: var(--qibla-near); }
 :is(.compass-status, .compass-outer)[data-state="aligned"] { --guide-signal: var(--qibla-aligned); }
 .compass-status {
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 10px;
@@ -304,7 +304,7 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
 .compass-face-centre { stop-color: var(--qibla-face); }
 .compass-face-edge { stop-color: var(--qibla-edge); }
 .compass-outline { fill: url(#compassFace); stroke: var(--qibla-line); stroke-width: 1.7; }
-.compass-outer:is([data-state="near"], [data-state="aligned"]) .compass-outline {
+.compass-outer:is([data-state="near"], [data-state="close"], [data-state="aligned"]) .compass-outline {
   stroke: color-mix(in srgb, var(--qibla-line) 26%, var(--guide-signal)); stroke-width: 2;
 }
 .compass-tick { stroke: var(--muted); stroke-width: 1; opacity: .39; stroke-linecap: round; }
@@ -331,9 +331,86 @@ input[type="file"]::file-selector-button { background: var(--raised); color: var
 }
 .compass-outer:not(.live) .qibla-angle strong { font-size: clamp(26px, 8vw, 39px); }
 .qibla-angle span { margin-top: 8px; font-size: 12px; font-weight: 700; color: var(--guide-signal); }
-.compass-outer.aligned .qibla-angle { border-color: var(--guide-signal); }
+#qiblaTurnAngle { direction: ltr; unicode-bidi: isolate; }
+.compass-outer.aligned .qibla-angle {
+  border-color: var(--guide-signal); background: color-mix(in srgb, var(--qibla-edge) 89%, var(--guide-signal));
+}
 .compass-outer.aligned .qibla-angle strong { color: var(--guide-signal); }
 #startCompass { display: block; width: 100%; min-height: 44px; }
+.qibla-near-sector { display: none; fill: none; stroke: var(--guide-signal); stroke-width: 6; stroke-linecap: round; }
+.compass-outer.live:is([data-state="close"], [data-state="aligned"]) .qibla-near-sector { display: inline; }
+.compass-outer.aligned .qibla-near-sector { stroke-width: 8; }
+.compass-outer.live[data-state="close"] .qibla-angle {
+  border-color: var(--guide-signal); background: color-mix(in srgb, var(--qibla-edge) 92%, var(--guide-signal));
+}
+.compass-outer[data-state="close"] .qibla-angle strong { color: var(--guide-signal); }
+.compass-outer.estimated .qibla-marker rect { stroke-dasharray: 4 2; }
+/* Optional help must never replace the dial or cover the direction. */
+.qibla-calibration {
+  margin: 8px auto 10px; padding: 0 10px; max-width: 440px;
+  border: 1px solid var(--qibla-line); border-radius: 15px;
+  background: radial-gradient(ellipse at 50% 20%, var(--wash), transparent 66%), var(--qibla-edge);
+  text-align: start;
+}
+.qibla-calibration > summary {
+  min-height: 38px; padding: 10px 2px;
+  color: var(--accent); font-size: 12px; font-weight: 680; line-height: 1.38; cursor: pointer;
+}
+.qibla-calibration[open] { padding-bottom: 10px; }
+.qibla-calibration-art { display: block; width: min(100%, 232px); height: auto; margin-inline: auto; }
+.qibla-calibration-trail, .qibla-calibration-arrows { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.qibla-calibration-trail { stroke-dasharray: 3 6; opacity: .65; }
+.qibla-calibration-phone rect { fill: var(--raised); stroke: var(--accent); stroke-width: 1.7; }
+.qibla-calibration-phone path { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.qibla-calibration-motion { display: none; }
+.qibla-calibration-steps {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 0; margin: 0;
+  list-style: none; counter-reset: compass-step;
+}
+.qibla-calibration-steps li {
+  counter-increment: compass-step; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  align-items: start; align-content: start; gap: 2px 8px; padding: 8px;
+  border: 1px solid var(--qibla-line); border-radius: 9px; background: var(--raised);
+}
+.qibla-calibration-steps li::before {
+  content: counter(compass-step); display: grid; place-items: center; min-width: 23px; height: 23px;
+  border: 1px solid var(--qibla-line); border-radius: 50%; color: var(--muted); font-size: 12px; font-weight: 760;
+}
+[dir="rtl"] .qibla-calibration-steps li::before { content: counter(compass-step, arabic-indic); }
+.qibla-calibration-steps strong { color: var(--ink); font-size: 13px; line-height: 1.3; align-self: center; }
+.qibla-calibration-steps span { grid-column: 2; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.qibla-calibration[data-state="calibrating"] li:first-child,
+.qibla-calibration[data-state="checking"] li:last-child {
+  border-color: color-mix(in srgb, var(--qibla-line) 45%, var(--accent));
+}
+.qibla-calibration[data-state="calibrating"] li:first-child::before,
+.qibla-calibration[data-state="checking"] li:last-child::before {
+  border-color: var(--accent); color: var(--accent); background: var(--qibla-edge);
+}
+@media (max-width: 430px) {
+  .qibla-calibration-steps { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (offset-path: path("M0 0 L1 1")) {
+    .qibla-calibration[open][data-state="calibrating"] .qibla-calibration-motion {
+      display: inline;
+      offset-path: path("M128 58C154 25 172 17 193 22C226 30 228 80 196 92C165 104 147 81 128 58C109 35 91 12 60 24C28 36 30 86 63 94C84 99 102 91 128 58Z");
+      offset-anchor: 0 0;
+      offset-rotate: 0deg;
+      animation: qibla-calibration-eight 4.8s linear 1 both;
+    }
+    .qibla-calibration[open][data-state="calibrating"] .qibla-calibration-still { display: none; }
+  }
+}
+@keyframes qibla-calibration-eight { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+.qibla-check { border-top: 1px solid var(--qibla-line); margin-block-start: 12px; padding-block-start: 10px; text-align: start; }
+.qibla-check h3 { color: var(--ink); font-size: 13px; margin: 0 0 5px; }
+.qibla-check p, .qibla-check label { font-size: 12px; color: var(--muted); line-height: 1.5; margin-block: 5px 9px; }
+.qibla-check textarea {
+  box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; resize: vertical;
+  padding: 7px; margin-block-end: 6px; border: 1px solid var(--qibla-line);
+  border-radius: 8px; color: var(--ink); background: var(--raised); font-size: 12px;
+}
 .compass-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; }
 .compass-stats > div {
   min-width: 0; padding: 9px 6px; text-align: center; background: var(--qibla-edge);
@@ -547,6 +624,13 @@ body:has(:is(.occasion-dialog, .permission-dialog)[open]) { overflow: hidden; }
 .lesson-evidence p:last-of-type { margin-bottom: 5px; }
 .lesson-evidence cite { color: var(--muted); font-size: 12px; font-style: normal; }
 .lesson-evidence .lesson-pronunciation { color: var(--muted); }
+.lesson-recital { margin-block: 15px; scroll-margin-top: 15px; }
+.lesson-recital h4 { margin: 0 0 5px; font-size: 17px; }
+.lesson-recital .lesson-evidence { margin-block-start: 0; }
+.lesson-recital .lesson-evidence p { white-space: pre-line; }
+.lesson-recital .lesson-pronunciation { color: var(--ink); }
+.lesson-recital-label { display: block; margin-block-end: 3px; }
+.lesson-recital-jump { margin-block: 0 12px; }
 .lesson-related { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 12px; }
 .lesson-related button { min-height: 44px; padding: 6px 12px; text-align: start; color: var(--accent); background: var(--shade); border: 1px solid var(--line); border-radius: 8px; }
 .lesson-references { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 12px; row-gap: 4px; font-size: 12px; color: var(--muted); }
@@ -708,3 +792,13 @@ body[data-layout="horizon"] :is(.fasting-panel,.dates-panel,.sound-panel,.settin
 [dir="rtl"] :is(.hero-time, .time-value, .hero-countdown, .bearing-value, .qibla-turn-angle) { unicode-bidi: isolate; }
 [dir="rtl"] .compare-table :is(th,td) { text-align: start; }
 [dir="rtl"] .hero-content { letter-spacing: normal; }
+
+/* Reach the iftar reading before opening the calendar, without displacing the log. */
+.fasting-guide { margin: .5rem 0 1rem; }
+.fasting-guide h3 { margin: 0 0 .35rem; font-size: 1rem; }
+.fasting-practice { border-block-end: 1px solid var(--line, #777); margin: 0; }
+.fasting-practice > summary { cursor: pointer; padding: .7rem .35rem; font-weight: 650; }
+.fasting-practice > summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.fasting-practice .lesson-section { margin: .25rem 0 .8rem; }
+.fasting-practice .lesson-section > :first-child { margin-block-start: 0; }
+.fasting-practice .remembrance-entry { margin-block-end: .85rem; }

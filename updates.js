@@ -81,7 +81,8 @@
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
       try {
-        const response = await fetch('./updates/release.json?check=' + Date.now(), {
+        const endpoint = native ? './updates/release.json' : './updates/web-release.json';
+        const response = await fetch(endpoint + '?check=' + Date.now(), {
           cache:'no-store', signal:controller.signal
         });
         if (response.status === 404) {
@@ -91,7 +92,7 @@
         if (!response.ok) throw new Error('Update check failed');
         const release = await response.json().catch(() => null);
         if (!release || release.applicationId !== build.applicationId || !validVersion(release) ||
-            release.apk !== 'Salah-Android-' + release.versionName + '.apk') {
+            (native ? release.apk !== 'Salah-Android-' + release.versionName + '.apk' : release.platform !== 'web')) {
           say('Published update information is invalid.');
           return;
         }

@@ -81,6 +81,13 @@
     </ul>
     <p class="forbidden-sources"><a href="https://sunnah.com/muslim:832" target="_blank" rel="noopener noreferrer">Sahih Muslim 832</a><a href="https://sunnah.com/muslim:831" target="_blank" rel="noopener noreferrer">Sahih Muslim 831</a></p>
     <div class="forbidden-after">
+      <strong>If a prayer time has ended</strong>
+      <p>If you slept through an obligatory prayer or forgot it, pray when you wake up or remember.</p>
+      <p>Pray Asr before the sun turns yellow. The sunset warning is a last reminder, not a time to aim for. Isha’s regular time ends halfway from sunset to Fajr. Ibn Baz considered the time after that, until Fajr, a time of necessity.</p>
+      <p>Ibn Uthaymin held that Isha ends at the midpoint itself.</p>
+      <p class="forbidden-sources"><a href="https://sunnah.com/muslim:612d">Muslim 612d</a> · <a href="https://sunnah.com/bukhari:579">Bukhari 579</a> · <a href="https://sunnah.com/muslim:684d">Muslim 684d</a> · <a href="https://binbaz.org.sa/fatwas/31571">Ibn Baz</a> · <a href="https://old.binothaimeen.net/content/12502">Ibn Uthaymin</a></p>
+    </div>
+    <div class="forbidden-after">
       <strong>After praying Fajr or Asr</strong>
       <p>Abu Sa‘id al-Khudri reported a separate instruction: avoid general voluntary prayer after you have prayed Fajr until sunrise, and after you have prayed Asr until sunset. This starts when you finish the prayer, not when its time first comes in.</p>
       <p class="forbidden-sources"><a href="https://sunnah.com/muslim:827" target="_blank" rel="noopener noreferrer">Sahih Muslim 827</a></p>
@@ -98,6 +105,7 @@
 <header class="qibla-heading">
   <div><h2 id="qiblaTitle">Qibla</h2><p id="qiblaPosition"></p></div>
   <div class="compass-controls">
+    <button type="button" class="secondary-button" id="qiblaEnableSound" hidden>Enable compass sound</button>
     <label class="compass-chime" for="qiblaChime"><span>Compass feedback</span><input id="qiblaChime" type="checkbox" switch/></label>
   </div>
 </header>
@@ -127,6 +135,7 @@
           <rect x="-11" y="-10" width="22" height="20" rx="3"/>
           <path d="M-10-4H10"/>
         </g>
+        <path class="qibla-near-sector" d="M139 37 A125 125 0 0 1 181 37"/>
         <path class="phone-pointer" d="m160 13 8 16-8-4-8 4z"/>
       </svg>
       <div class="qibla-angle">
@@ -135,8 +144,23 @@
       </div>
     </div>
     <p class="qibla-help" id="qiblaAccuracy" role="status" hidden></p>
+    <details class="qibla-calibration" id="qiblaCalibration" data-state="calibrating" hidden>
+      <summary>Compass details</summary>
+      <p>The arrow is an estimate until the phone can confirm the direction. The true bearing below does not depend on the compass.</p>
+      <section class="qibla-check" id="qiblaCheck" aria-labelledby="qiblaCheckTitle" hidden>
+        <h3 id="qiblaCheckTitle">Compass check</h3>
+        <p>Hold your phone flat and still for 8 seconds. This makes a summary with no location or motion recording. Nothing is sent.</p>
+        <button class="secondary-button" id="runQiblaCheck" type="button">Run 8-second check</button>
+        <p id="qiblaCheckStatus" role="status" aria-live="polite" hidden></p>
+        <div id="qiblaCheckResult" hidden>
+          <label class="block-label" for="qiblaCheckText">Compass check summary</label>
+          <textarea id="qiblaCheckText" rows="5" readonly dir="ltr" data-localised></textarea>
+          <button class="secondary-button" id="copyQiblaCheck" type="button">Copy summary</button>
+        </div>
+      </section>
+    </details>
     <p class="compass-precision" id="qiblaPrecisionRow" hidden>Compass accuracy <strong id="qiblaPrecision">—</strong></p>
-    <button class="primary-button" id="startCompass" type="button">Start compass</button>
+    <button class="primary-button" id="startCompass" type="button" hidden>Allow compass access</button>
   </div>
   <div class="qibla-readout">
     <dl class="compass-stats">
@@ -151,6 +175,7 @@
 
 <section aria-labelledby="fastingTitle" class="fasting-panel app-screen" data-screen="fasting" id="fastingPanel" hidden>
   <header class="panel-heading"><h2 id="fastingTitle">Fasting</h2></header>
+  <section id="fastingGuide" class="fasting-guide" data-localised aria-labelledby="fastingGuideHeading"></section>
   <div class="fasting-log-view" id="fastingLogView">
     <div class="fasting-summary" id="fastingSummary">
       <div class="fasting-count"><strong id="fastingCompleted">0</strong><span>fasted in total</span></div>
@@ -223,7 +248,6 @@
         </dl>
         <p class="fasting-span"><span id="fastingDuration">—</span><span id="fastingLengthLabel"> fasting</span></p>
         <p class="setting-hint" id="fastingEstimate"></p>
-        <p class="setting-hint" id="fastingFutureHint" hidden>You can log this day on or after its date.</p>
         <div class="fasting-actions" role="group" aria-label="Log the selected day">
           <div id="fastingQuestion">
             <p>Did you fast?</p>
@@ -331,12 +355,26 @@
         <option value="25">25 minutes before</option><option value="30">30 minutes before</option>
       </select>
       <p class="setting-hint">The Isha reminder gives you 10 minutes’ notice before the preferred time. If you use the first third as your cutoff, it reminds you of that cutoff.</p>
+      <label class="tracking-toggle"><input id="endReminderEnabled" type="checkbox"/><strong>15 minutes before a prayer ends</strong></label>
       <div class="phone-notification-controls">
         <h3>Phone notifications</h3>
         <div id="prayerStatusControl" hidden>
           <label class="tracking-toggle"><input id="showPrayerStatus" type="checkbox"/><strong>Prayer status notification</strong></label>
           <p class="setting-hint">Shows the current prayer, when it ends and a countdown to the next prayer.</p>
         </div>
+  <details class="setting-hint" id="iosClosedSetup" hidden>
+            <summary>Closed-app reminders on iPhone</summary>
+            <p>Your iPhone can remind you while Salah is closed. The reminders below do not automatically play the full adhan on iOS 18.</p>
+            <ol><li><a href="./Salah.js" download="Salah.js">Save the Salah script</a><p>Save Salah.js to iCloud Drive → Scriptable, or paste its contents into your existing Salah script.</p></li>
+            <li><button type="button" class="secondary-button" id="iosCopySettings">Copy my Salah settings</button>
+            <p class="form-note" role="status" id="iosCopyStatus"></p><textarea id="iosPasteFallback" hidden readonly aria-label="iPhone reminder setup"></textarea></li>
+            <li>In Scriptable, open Salah. Choose Location & widgets → Import website settings. Then open Prayer reminders.</li>
+            <li id="iosCustomTransfer" hidden><button type="button" class="secondary-button" id="iosSaveCustom">Save imported audio to Files</button><p>Import this same audio file in Scriptable for a custom adhan. The file stays on your iPhone.</p></li>
+            <li>For a lock-screen test, open the script in Scriptable itself and choose Test a reminder. It works before you set a location or enable prayer reminders.</li>
+            <li>For reminders without a daily Shortcut, choose Calendar reminders, export 90 or 365 days, then import the file into Calendar. Each alert uses your chosen reminder time.</li></ol><p>If you already use both methods, import and test your Calendar alerts first. Then choose the matching-alerts option in Scriptable to avoid duplicate reminders.</p><details><summary>Scriptable notifications</summary><p>Prefer Scriptable notifications? Turn on reminders. In Shortcuts, add a daily Time of Day automation, choose Run Immediately, and run the Salah script with the parameter refresh.</p></details>
+            <label class="tracking-toggle"><input id="iosUseScriptable" type="checkbox"/><strong>Use Scriptable instead of website notifications for the five prayers</strong></label>
+            <p>After changing location or prayer settings, copy and import them again.</p>
+          </details>
         <p class="form-note" id="browserNotificationHelp">Keep Salah on screen for these alerts. Tap Play sound to allow audio for this session.</p>
         <button class="secondary-button" id="allowAndroidNotifications" type="button" hidden>Allow notifications</button>
         <button class="secondary-button" id="allowAndroidAlarms" type="button" hidden>Allow exact alarms</button>
@@ -396,6 +434,7 @@
   </div>
   <p class="form-note" id="updateStatus" role="status"></p>
 </section>
+<section class="settings-group" id="recommendedTimingNotice" hidden><h3>Prayer timing</h3><p class="setting-hint">Recommended: Tayba Fajr + red Isha.</p><button class="secondary-button" type="button" id="applyRecommendedTiming">Use recommended timing</button></section>
 <details class="settings-group settings-comparison" id="comparisonPanel">
   <summary>Compare prayer times</summary>
   <div aria-label="Choose main timetable source" class="source-picker" id="sourcePicker" role="group"></div>
@@ -461,7 +500,7 @@
   <p class="form-note" id="gpsStatus" role="status"></p>
   <div class="setting-action-row"><button class="secondary-button" id="setGPS" data-find-location type="button">Use my location</button></div>
 </section>
-<section class="settings-group"><h3>Fajr and Isha angles</h3><div aria-label="Calculation angles" class="option-group" role="radiogroup"><label class="option-card"><input name="method" type="radio" value="15-13"/><span><strong>15° / 13°</strong><small>15° Fajr · 13° Isha</small></span></label><label class="option-card"><input name="method" type="radio" value="12-12"/><span><strong>French UOIF · 12° / 12°</strong><small>12° Fajr · 12° Isha</small></span></label><label class="option-card"><input name="method" type="radio" value="18-17"/><span><strong>Muslim World League · 18° / 17°</strong><small>MWL angle pair · uses your summer rule</small></span></label><label class="option-card"><input name="method" type="radio" value="custom"/><span><strong>Custom angles</strong></span></label></div><div class="field-grid" id="customAngles"><label>Fajr angle <input id="fajrAngleInput" inputmode="decimal" max="22" min="6" step="0.5" type="number"/></label><label>Isha angle <input id="ishaAngleInput" inputmode="decimal" max="22" min="6" step="0.5" type="number"/></label></div><p class="setting-hint">Angles estimate the religious signs. A missing crossing tells you about the Sun’s position.</p></section>
+<section class="settings-group"><h3>Fajr and Isha angles</h3><div aria-label="Calculation angles" class="option-group" role="radiogroup"><label class="option-card"><input name="method" type="radio" value="15-13"/><span><strong>15° / 13°</strong><small>15° Fajr · 13° Isha</small></span></label><label class="option-card"><input name="method" type="radio" value="custom"/><span><strong>Custom angles</strong></span></label></div><div class="field-grid" id="customAngles"><label>Fajr angle <input id="fajrAngleInput" inputmode="decimal" max="22" min="6" step="0.5" type="number"/></label><label>Isha angle <input id="ishaAngleInput" inputmode="decimal" max="22" min="6" step="0.5" type="number"/></label></div></section>
 <section class="settings-group">
   <h3>Isha</h3>
   <label class="block-label" for="ishaLimit">Isha end time</label>
@@ -472,31 +511,19 @@
   </select>
   <p class="setting-hint">The night runs from sunset to the next Fajr.</p>
 </section>
-<section class="settings-group">
-  <h3>When your angle has no crossing</h3>
-  <label class="block-label" for="highLatSelect">Missing-angle method</label>
-  <select id="highLatSelect">
-    <option value="seventh">One seventh when missing (default)</option>
-    <option value="relative">Local relative estimate</option>
-    <option value="nearest">Last valid day</option>
-    <option value="angle">Angle fraction when missing</option>
-    <option value="tayba">Seasonal Tayba reference</option>
-    <option value="crossings">Crossings only</option>
-  </select>
-  <p class="setting-hint">An existing crossing stays in use. A missing crossing only tells you about the Sun’s position. The estimate cannot establish what the local sky looked like.</p>
-  <details class="study-links">
-    <summary>How the methods differ</summary>
-    <p><strong>One seventh</strong> and <strong>angle fraction</strong> use the local interval between sunset and sunrise.</p>
-    <p><strong>Local relative</strong> uses annual local twilight fractions and five-minute steps at either end of the period. <strong>Last valid day</strong> carries forward the last crossing’s clock time.</p>
-    <p><strong>Seasonal Tayba</strong> estimates the missing prayer using Tayba. <strong>Crossings only</strong> leaves the time blank.</p>
-  </details>
+<section class="settings-group" id="missingAngleGroup" hidden>
+  <h3>When the Sun doesn't reach your angle</h3>
+  <p class="setting-hint" id="seasonalBackupSummary">Seasonal Tayba estimate</p>
+  <select id="highLatSelect" aria-label="Missing-angle method" hidden disabled><option value="tayba">Seasonal Tayba reference</option></select>
+  <div id="legacyTimingNotice" class="setting-hint" role="status" hidden><p id="legacyTimingText"></p><button type="button" id="applySeasonalBackup" class="secondary-button">Use Seasonal Tayba</button></div>
 </section><section class="settings-group" id="iphoneWidgetSettings" hidden>
   <h3>iPhone widgets</h3>
-  <p class="setting-hint">Copy your location and prayer settings, then open Salah in Scriptable and choose Import Salah settings.</p>
+  <p class="setting-hint">Copy your settings. In Scriptable, open Salah → Location & widgets → Import website settings.</p>
   <div class="setting-action-row"><button class="secondary-button" type="button" id="copyWidgetSettings">Copy widget settings</button></div>
   <input id="widgetSettingsText" type="text" aria-label="iPhone widget settings" readonly hidden/>
   <p id="widgetSettingsStatus" class="form-note" role="status"></p>
-</section></div>
+</section><details class="settings-group" id="timingDiagnosticPanel"><summary id="timingDiagnosticTitle">Prayer time and alert diagnostics</summary><p id="timingDiagnosticHint" class="setting-hint">Review before sharing.</p><textarea readonly id="timingDiagnosticText" dir="ltr" rows="9" style="width:100%;max-width:100%;box-sizing:border-box" aria-label="Diagnostic report"></textarea><button type="button" id="timingDiagnosticCopy" class="secondary-button">Copy diagnostics</button><span id="timingDiagnosticStatus" role="status"></span></details>
+</div>
 <footer class="dialog-actions"><p id="settingsStatus" class="form-note" role="status"></p><button class="primary-button" id="saveSettings" type="button">Save settings</button></footer></form></section></main>
 </div>
 <div class="notice-stack">
@@ -549,7 +576,7 @@
   </div>
   <div class="occasion-dialog-body remembrance-list" id="remembranceList"></div>
 </dialog>
-<script src="./locales.js"></script><script src="./region.js"></script><script src="./solar.js"></script><script src="./providers.js"></script><script src="./timetable.js"></script><script src="./hijri.js"></script><script src="./audio.js"></script><script src="./compass.js"></script><script src="./alerts.js"></script><script src="./platform.js"></script>
-<script src="./al-mulk.js"></script><script src="./learn-text.js"></script><script src="./learn-topics.js"></script><script src="./learn-evidence.js"></script><script src="./learn.js"></script><script src="./remembrance.js"></script><script src="./build-info.js"></script><script src="./updates.js"></script><script src="./app.js"></script>
+<script src="./locales.js"></script><script src="./region.js"></script><script src="./solar.js"></script><script src="./providers.js"></script><script src="./timetable.js"></script><script src="./hijri.js"></script><script src="./audio.js"></script><script src="./compass.js"></script><script src="./compass-check.js"></script><script src="./alerts.js"></script><script src="./platform.js"></script>
+<script src="./al-mulk.js"></script><script src="./learn-text.js"></script><script src="./learn-topics.js"></script><script src="./learn-evidence.js"></script><script src="./learn.js"></script><script src="./remembrance.js"></script><script src="./build-info.js"></script><script src="./updates.js"></script><script src="./android-updates.js"></script><script src="./app.js"></script>
 </body>
 </html>
