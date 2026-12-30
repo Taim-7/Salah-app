@@ -72,12 +72,43 @@
     return item;
   }
 
+  function pronunciationHelp() {
+    const guide = element('details', '', 'lesson-sources');
+    guide.lang = 'en-GB';
+    guide.dir = 'ltr';
+    guide.append(element('summary', 'How to read the pronunciations'),
+      element('p', 'Say aa as in father, ee as in see and oo as in food. When two vowel sounds are spaced apart, say both.'),
+      element('p', 'Read th as in thin, dh as in this, and kh like the ch in Scottish loch. Some Arabic sounds have no exact English match.'));
+    return guide;
+  }
+
+  const occasions = [
+    ['sleep','Sleep and waking','النوم والاستيقاظ'],
+    ['mosque','Entering and leaving the mosque','دخول المسجد والخروج منه'],
+    ['prayer','During prayer','في الصلاة'],
+    ['meals','At mealtimes','عند الطعام'],
+    ['family','For children and the sick','للأطفال والمرضى'],
+    ['toilet','Before using the toilet','عند دخول الخلاء'],
+    ['sneeze','After sneezing','عند العطاس'],
+    ['distress','In distress or anger','عند الكرب والمصيبة والغضب'],
+    ['rain','After rain','بعد المطر']
+  ];
+
+  function occasionGroup(id, en, ar, rows) {
+    const group = element('details', '', 'fasting-practice');
+    group.dataset.occasionGroup = id;
+    group.append(element('summary', arabic ? ar : en), ...rows.map(renderEntry));
+    return group;
+  }
+
   function renderReader() {
     const target = selectedEntry && entries?.find(entry => entry.id === selectedEntry);
-    if (target && target.period !== 'both') readerPeriod = target.period;
+    if (target && target.period !== 'both') readerPeriod = target.occasion ? 'occasions' : target.period;
     const general = readerPeriod === 'general';
-    $('remembranceTitle').textContent = translate(general ? 'Remembrance' : 'Morning and evening adhkar');
-    switcher.hidden = general;
+    const situational = readerPeriod === 'occasions';
+    $('remembranceTitle').textContent = situational ? (arabic ? 'أذكار المناسبات اليومية' : 'Adhkar by occasion') :
+      translate(general ? 'Remembrance' : 'Morning and evening adhkar');
+    switcher.hidden = general || situational;
     for (const button of periodButtons) {
       button.setAttribute('aria-pressed', button.dataset.remembrancePeriod === readerPeriod);
     }
@@ -87,15 +118,22 @@
       list.replaceChildren(element('p', translate(status)));
       return;
     }
-    const readings = entries.filter(entry => entry.period === readerPeriod || (!general && entry.period === 'both'));
-    list.replaceChildren(...readings.map(renderEntry));
+    const readings = entries.filter(entry => !entry.occasion && (entry.period === readerPeriod ||
+      (!general && !situational && entry.period === 'both')));
+    const groups = situational ? occasions.map(([id,en,ar]) => {
+      const matches = entries.filter(row => row.occasion === id);
+      return matches.length ? occasionGroup(id,en,ar,matches) : null;
+    }).filter(Boolean) : readings.map(renderEntry);
+    list.replaceChildren(...(arabic ? [] : [pronunciationHelp()]), ...groups);
   }
 
   function revealEntry() {
     if (!selectedEntry || !entries) return;
-    const entry = [...list.children].find(item => item.dataset.adhkar === selectedEntry);
+    const entry = [...list.querySelectorAll('[data-adhkar]')].find(item => item.dataset.adhkar === selectedEntry);
     selectedEntry = null;
     if (!entry) return;
+    const group = entry.closest('[data-occasion-group]');
+    if (group) group.open = true;
     entry.tabIndex = -1;
     entry.classList.add('remembrance-selected');
     entry.focus({ preventScroll:true });
@@ -153,5 +191,5 @@
     });
   }
 
-  window.SalahRemembrance = { init, periodAt, open, close };
+  window.SalahRemembrance = { init, periodAt, open, close, pronunciationHelp };
 })();

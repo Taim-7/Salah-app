@@ -65,25 +65,24 @@
     return today.valid ? solar.withNight(today, taybaOneDay(keyShift(key, 1), lat, lon)) : today;
   }
 
-  function hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle) {
-    const fixed = solar.calculateDay(...parts(key), lat, lon, fajrAngle, ishaAngle, 'crossings');
-    if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
-    const seasonal = taybaOneDay(key, lat, lon);
-    if (!seasonal.valid) return fixed;
-    return {
-      ...fixed, highLatRule:'tayba',
-      fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
-      isha:fixed.isha || seasonal.isha,
-      fajrFallback:!fixed.fajr && !!seasonal.fajr,
-      ishaFallback:!fixed.isha && !!seasonal.isha,
-      fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
-      ishaReason:fixed.isha ? '' : seasonal.ishaReason
-    };
-  }
-
   function hybridTwilightDay(key, lat, lon, fajrAngle, ishaAngle) {
-    const today = hybridTwilightOneDay(key, lat, lon, fajrAngle, ishaAngle);
-    return today.valid ? solar.withNight(today, hybridTwilightOneDay(keyShift(key, 1), lat, lon, fajrAngle, ishaAngle)) : today;
+    function oneDay(date) {
+      const fixed = solar.calculateDay(...parts(date), lat, lon, fajrAngle, ishaAngle, 'crossings');
+      if (!fixed.valid || (fixed.fajr && fixed.isha)) return fixed;
+      const seasonal = taybaOneDay(date, lat, lon);
+      if (!seasonal.valid) return fixed;
+      return {
+        ...fixed, highLatRule:'tayba',
+        fajr:fixed.fajr || seasonal.fajr, trueFajr:fixed.trueFajr || seasonal.trueFajr,
+        isha:fixed.isha || seasonal.isha,
+        fajrFallback:!fixed.fajr && !!seasonal.fajr,
+        ishaFallback:!fixed.isha && !!seasonal.isha,
+        fajrReason:fixed.fajr ? '' : seasonal.fajrReason,
+        ishaReason:fixed.isha ? '' : seasonal.ishaReason
+      };
+    }
+    const today = oneDay(key);
+    return today.valid ? solar.withNight(today, oneDay(keyShift(key, 1))) : today;
   }
 
   const timeParts = (zone, date) => Object.fromEntries(
@@ -178,6 +177,49 @@
     return out;
   }
 
-  root.SalahProviders = { taybaDay, taybaOneDay, hybridTwilightOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
+
+  // Moonsighting red-twilight seasonal coefficients (AlAdhan method 15, ahmer-style).
+  // This is the locally calculated approximation, NOT a direct observation, and not the
+  // original Moonsighting site's distinct high-latitude jurisprudential caps.
+  // Mathematical reference: https://github.com/mawaqit/prayer-times-moonsighting/tree/main/src/MoonSighting
+  function redIshaMinutes(key, lat) {
+    const y = +key.slice(0, 4);
+    const offset = (Date.parse(key+'T00:00:00Z')-Date.UTC(y,lat>=0?11:5,21))/86400000;
+    const d = offset>0 ? offset : 365+offset;
+    const [a,b,c,e]=[17.40,-7.16,5.12,19.44].map(v=>62+v*Math.abs(lat)/55);
+    const points=[[0,a],[91,b],[137,c],[183,e],[229,c],[275,b],[366,a]];
+    for(let i=1;i<points.length;i++){
+      const [q,z]=points[i], [k,v]=points[i-1];
+      if(d<q || i===points.length-1) return Math.round(v+(z-v)*(d-k)/(i===points.length-1?91:(q-k)));
+    }
+  }
+  function withRedProvider(local, online){
+    if(!local?.valid || !local.hybridRed) return local;
+    const confirmed=online?.valid && online.key===local.hybridKey && online.isha instanceof Date && Number.isFinite(+online.isha)
+      && online.isha>local.maghrib && online.isha<local.redNextSunrise;
+    const isha=confirmed?online.isha:local.redLocalIsha;
+    // Red twilight is the chosen year-round Isha model, not a missing-angle substitution.
+    return {...local,isha,ishaFallback:false,
+      redMode:confirmed?'provider':'local-approximation',
+      providerEstimate:false,
+      ishaReason:isha?'':'The seasonal red-twilight model gives no Isha before sunrise. Check a locally adopted estimate with qualified scholars.'};
+  }
+  function hybridRedOneDay(key,lat,lng,online=null){
+    const morning=taybaOneDay(key,lat,lng);
+    if(!morning.valid) return morning;
+    const next=dayAngles(keyShift(key,1),lat,lng,14.5);
+    const candidate=new Date((Math.round(+morning.trueSunset/MS)+redIshaMinutes(key,lat))*MS);
+    const usable=Number.isFinite(+candidate)&&candidate>morning.maghrib&&next.sunriseRaw&&candidate<next.sunriseRaw;
+    return withRedProvider({...morning,hybridRed:true,hybridKey:key,redLocalIsha:usable?candidate:null,
+      redNextSunrise:next.sunriseRaw,isha:null,ishaFallback:false,
+      taybaNotes:{...morning.taybaNotes,isha:null}},online);
+  }
+  function hybridRedDay(key,lat,lng,online=null){
+    const today=hybridRedOneDay(key,lat,lng,online);
+    // Tomorrow's dawn MUST use the selected Tayba calculation, not the provider's Fajr.
+    return today.valid?solar.withNight(today,taybaOneDay(keyShift(key,1),lat,lng)):today;
+  }
+
+  root.SalahProviders = { redIshaMinutes, withRedProvider, hybridRedOneDay, hybridRedDay, taybaDay, taybaOneDay, hybridTwilightDay, buildUrl, decode, keyShift, localToUtc, parsePrayerTime };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SalahProviders;
 })(typeof window !== 'undefined' ? window : globalThis);

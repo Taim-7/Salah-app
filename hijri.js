@@ -200,7 +200,8 @@
         { name:'Sahih al-Bukhari 2026', url:'https://sunnah.com/bukhari:2026',
           arabic:'كَانَ يَعْتَكِفُ الْعَشْرَ الأَوَاخِرَ مِنْ رَمَضَانَ حَتَّى تَوَفَّاهُ اللَّهُ',
           meaning:'He used to observe i‘tikaf in the last ten days of Ramadan until he died.' },
-        { name:'Al-Tirmidhi 3513', url:'https://sunnah.com/tirmidhi:3513',
+        { name:'Ibn Majah 3850 · Sahih (Darussalam)', arName:'ابن ماجه ٣٨٥٠ · صحيح في طبعة دار السلام', url:'https://sunnah.com/ibnmajah:3850',
+          pronunciation:'Allaahumma innaka afuwwun tuhibbul afwa, fa fu annee.',
           arabic:'اللَّهُمَّ إِنَّكَ عَفُوٌّ تُحِبُّ الْعَفْوَ فَاعْفُ عَنِّي',
           meaning:'O Allah, You pardon and love to pardon, so pardon me.' }
       ],

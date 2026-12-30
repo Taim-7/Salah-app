@@ -2,8 +2,7 @@ importScripts('./build-info.js');
 
 const BASE = new URL(self.registration.scope);
 const PREFIX = 'salah-static:' + BASE.pathname + ':';
-// Each published web build uses its own offline cache.
-const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode + '-web6';
+const CACHE_NAME = PREFIX + 'build-' + SalahBuild.versionCode + '-calendar-r1';
 const legacyIcons = ['ocean', 'midnight', 'sand', 'slate', 'mihrab', 'minaret', 'compass', 'mat'];
 const palettes = ['forest', 'ocean', 'midnight', 'sand', 'slate'];
 const iconDesigns = ['crescent', 'mihrab', 'minaret', 'compass', 'mat'];
@@ -13,19 +12,18 @@ const iconFiles = palettes.flatMap(palette => iconDesigns.flatMap(icon => [
   ...[180, 192, 512].map(size => './icons/art/' + palette + '/' + icon + '-' + size + '.png')
 ]));
 const FILES = [
-  './', './index.html', './styles.css', './locales.js', './region.js', './solar.js', './providers.js', './timetable.js',
+  './', './index.html', './styles.css', './locales.js', './Salah.js', './region.js', './solar.js', './providers.js', './timetable.js',
   './audio.js', './hijri.js', './compass.js', './alerts.js', './platform.js', './build-info.js', './updates.js', './app.js',
-  './al-mulk.js', './learn-text.js', './learn-topics.js', './learn-evidence.js', './learn.js', './remembrance.js', './remembrance.json', './media/damascus.mp3',
+  './compass-check.js', './android-updates.js', './al-mulk.js', './learn-text.js', './learn-topics.js', './learn-evidence.js', './learn.js', './remembrance.js', './remembrance.json', './media/damascus.mp3',
   './manifest.webmanifest', './vendor/magvar/magvar.mjs', './vendor/magvar/utils.mjs', './vendor/magvar/WMMCOF2025.mjs',
   './install/icon.js', ...['forest', ...legacyIcons].map(name => './install/' + name + '.html'),
   ...legacyIcons.map(name => './manifest-' + name + '.webmanifest'), ...iconFiles
 ].map(path => new URL(path, BASE).href);
-const index = new URL('./index.html', BASE);
+const index = new URL('./index.html', BASE).href;
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME)
-    .then(cache => cache.addAll(FILES.map(url => new Request(url, { cache: 'reload' }))))
-    .then(() => self.skipWaiting()));
+    .then(cache => cache.addAll(FILES.map(url => new Request(url, { cache: 'reload' })))));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys()
@@ -56,7 +54,7 @@ self.addEventListener('fetch', event => {
       return await fetch(request);
     } catch {
       if (request.mode === 'navigate') {
-        const page = await cache.match(index.href);
+        const page = await cache.match(index);
         if (page) return page;
       }
       return new Response('Unavailable offline', { status: 503, statusText: 'Offline' });

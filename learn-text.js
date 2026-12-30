@@ -186,21 +186,22 @@ Bleeding from a cut, a nosebleed or vomiting leaves wudu valid according to many
       },
       {
         title: 'How to pray, step by step', arTitle: 'صفة الصلاة خطوة بخطوة',
+        recital: 'tashahhud',
         en: `These steps guide you through praying on your own. A rak’ah is one unit of the prayer. It includes standing, bowing and two prostrations, with a short sitting between them.
 
 1. Face the Qibla and intend the prayer in your heart.
-2. Begin by saying ‘Allahu akbar’ while standing if you are able. Raise your hands to the level of your shoulders or ears.
+2. Begin by saying ‘Allaahu akbar’ while standing if you are able. Raise your hands to the level of your shoulders or ears.
 3. Place your right hand over your left while standing. One way is to rest them on your chest. Look towards the place of prostration.
 4. You can say an opening du‘a quietly. The lesson ‘Words in and after prayer’ has examples.
 5. Seek refuge with Allah, say Bismillah and recite Al-Fatihah. In the first two rak’ahs, it is Sunnah to follow it with a surah or another passage from the Qur’an.
-6. Say ‘Allahu akbar’, raise your hands and bow. Keep your back level and place your palms on your knees. Say ‘Subhana rabbiyal-‘azim’, meaning ‘Glory be to my Lord, the Magnificent’. Saying it three times is recommended.
-7. Rise from bowing, raise your hands and say ‘Sami‘a Allahu liman hamidah’. It means ‘Allah hears the one who praises Him’. Stand upright. Say ‘Rabbana wa lakal-hamd’, meaning ‘Our Lord, all praise belongs to You’. When following an imam, say ‘Rabbana wa lakal-hamd’ as you rise.
-8. Say ‘Allahu akbar’ and lower yourself into prostration. Rest on your forehead and nose, both hands, both knees and the toes of both feet. Say ‘Subhana rabbiyal-a‘la’, meaning ‘Glory be to my Lord, the Most High’. Three times is recommended. You can also make du‘a.
-9. Say ‘Allahu akbar’ as you sit between the two prostrations. Sit on your left foot and keep the right foot upright if you can. Say ‘Rabbi ighfir li’, meaning ‘My Lord, forgive me’. You can repeat it.
-10. Say ‘Allahu akbar’ and prostrate a second time. Say ‘Allahu akbar’ again as you come up. If you just finished the second or last rak’ah, sit for the tashahhud. Otherwise, stand for the next rak’ah.
-11. In a prayer of three or four rak’ahs, the sitting after the second rak’ah is the first tashahhud. Read the tashahhud shown below. Say ‘Allahu akbar’ and raise your hands as you stand for the third rak’ah.
+6. Say ‘Allaahu akbar’, raise your hands and bow. Keep your back level and place your palms on your knees. Say ‘Subhaana rabbiyal adheem’, meaning ‘Glory be to my Lord, the Magnificent’. Saying it three times is recommended.
+7. Rise from bowing, raise your hands and say ‘Sami a Allaahu liman hamidah’. It means ‘Allah hears the one who praises Him’. Stand upright. Say ‘Rabbanaa wa lakal hamd’, meaning ‘Our Lord, all praise belongs to You’. When following an imam, say ‘Rabbanaa wa lakal hamd’ as you rise.
+8. Say ‘Allaahu akbar’ and lower yourself into prostration. Rest on your forehead and nose, both hands, both knees and the toes of both feet. Say ‘Subhaana rabbiyal a laa’, meaning ‘Glory be to my Lord, the Most High’. Three times is recommended. You can also make du‘a.
+9. Say ‘Allaahu akbar’ as you sit between the two prostrations. Sit on your left foot and keep the right foot upright if you can. Say ‘Rabbighfir lee’, meaning ‘My Lord, forgive me’. You can repeat it.
+10. Say ‘Allaahu akbar’ and prostrate a second time. Say ‘Allaahu akbar’ again as you come up. If you just finished the second or last rak’ah, sit for the tashahhud. Otherwise, stand for the next rak’ah.
+11. In a prayer of three or four rak’ahs, the sitting after the second rak’ah is the first tashahhud. Read the tashahhud shown below. Say ‘Allaahu akbar’ and raise your hands as you stand for the third rak’ah.
 12. In the final sitting, read the tashahhud and ask Allah to bless the Prophet ﷺ. You can then read the du‘as under ‘Before the salaam’ in ‘Words in and after prayer’.
-13. End the prayer with the salaam. Say ‘As-salamu ‘alaykum wa rahmatullah’, meaning ‘Peace and Allah’s mercy be upon you’, turning first to the right and then to the left.`,
+13. End the prayer with the salaam. Say ‘Assalaamu alaykum wa rahmatullaah’, meaning ‘Peace and Allah’s mercy be upon you’, turning first to the right and then to the left.`,
         ar: `هذه خطوات الصلاة لمن يصلّي وحده. تشمل الركعة القيام والركوع والسجود مرتين، وبين السجدتين جلوس قصير.
 
 1. استقبل القبلة وانوِ الصلاة بقلبك.
@@ -512,25 +513,26 @@ window.SalahLessons.push(
     sections: [
       {
         title: 'Opening supplications', arTitle: 'أدعية الاستفتاح بعد تكبيرة الإحرام',
-        en: `After your first ‘Allahu akbar’ and before Al-Fatihah, you can quietly say either of the two opening du‘as below. You can use a different one the next time you pray.`,
+        en: `After your first ‘Allaahu akbar’ and before Al-Fatihah, you can quietly say either of the two opening du‘as below. You can use a different one the next time you pray.`,
         ar: `بعد تكبيرة الإحرام وقبل الفاتحة، يُستحب أن تقول سرّاً أحد الدعاءين الآتيين. ولك أن تنوّع بينهما في صلواتك.`,
         refs: [['Al-Bukhari 744', 'https://sunnah.com/bukhari:744'], ['Abu Dawud 775', 'https://sunnah.com/abudawud:775'], ['Al-Tirmidhi 243', 'https://sunnah.com/tirmidhi:243']]
       },
       {
         title: 'While bowing', arTitle: 'في الركوع',
-        en: `Say Subhana rabbiyal-‘azim while bowing. Saying it three times is recommended. You can also use the other words of praise and the du‘a below.`,
+        en: `Say Subhaana rabbiyal adheem while bowing. Saying it three times is recommended. You can also use the other words of praise and the du‘a below.`,
         ar: `قل «سبحان ربي العظيم» في الركوع. ويستحب تكرارها ثلاثاً. ولك أن تقول أيضاً ما يأتي من ألفاظ الثناء والدعاء.`,
         refs: [['Muslim 772', 'https://sunnah.com/muslim:772'], ['Al-Bukhari 794', 'https://sunnah.com/bukhari:794'], ['Muslim 487', 'https://sunnah.com/muslim:487'],
           ['Ibn Baz · Repeating the words in bowing and prostration', 'https://binbaz.org.sa/fatwas/4644/حكم-سجود-التلاوة-والزيادة-على-ثلاث-في-تسبيح-الركوع-والسجود', 'ابن باز · عدد التسبيح في الركوع والسجود']]
       },
       {
         title: 'While prostrating', arTitle: 'في السجود',
-        en: `Say Subhana rabbiyal-a‘la in prostration. Saying it three times is recommended. Ask Allah for forgiveness and make du‘a for what you need.`,
+        en: `Say Subhaana rabbiyal a laa in prostration. Saying it three times is recommended. Ask Allah for forgiveness and make du‘a for what you need.`,
         ar: `قل «سبحان ربي الأعلى» في السجود. ويستحب تكرارها ثلاثاً. واستغفر الله وأكثِر من الدعاء بما تحتاج إليه.`,
         refs: [['Muslim 772', 'https://sunnah.com/muslim:772'], ['Muslim 483', 'https://sunnah.com/muslim:483'], ['Muslim 482', 'https://sunnah.com/muslim:482']]
       },
       {
         title: 'Before the salaam', arTitle: 'قبل السلام في آخر التشهد',
+        recital: 'tashahhud',
         en: `When you finish the final tashahhud, you are still sitting. Before ending the prayer with the salaam, read the du‘a asking Allah for protection from the four trials. You can also say the du‘a for forgiveness taught to Abu Bakr.
 
 The Prophet ﷺ taught Mu‘adh to ask Allah for help remembering, thanking and worshipping Him. You can say this du‘a before or after the salaam.`,
@@ -545,9 +547,9 @@ The Prophet ﷺ taught Mu‘adh to ask Allah for help remembering, thanking and 
         title: 'After the salaam', arTitle: 'بعد السلام من الصلاة',
         en: `These are recommended words of remembrance to say after you finish an obligatory prayer.
 
-1. Say ‘Astaghfirullah’ three times to ask Allah for forgiveness. Then say the du‘a that starts ‘Allahumma antas-salam’.
-2. Say the words of tawhid below, declaring that Allah alone deserves worship. You can follow them with the du‘a that starts ‘Allahumma la mani‘a lima a‘tayt’.
-3. Say ‘Subhanallah’, ‘Alhamdulillah’ and ‘Allahu akbar’ 33 times each. That makes 99. Say the words of tawhid once more to make 100. The hadith mentions forgiveness even for sins as plentiful as the foam of the sea.
+1. Say ‘Astaghfirullaah’ three times to ask Allah for forgiveness. Then say the du‘a that starts ‘Allaahumma antas salaam’.
+2. Say the words of tawhid below, declaring that Allah alone deserves worship. You can follow them with the du‘a that starts ‘Allaahumma laa maani a limaa aatayt’.
+3. Say ‘Subhaanallaah’, ‘Alhamdu lillaah’ and ‘Allaahu akbar’ 33 times each. That makes 99. Say the words of tawhid once more to make 100. The hadith mentions forgiveness even for sins as plentiful as the foam of the sea.
 4. Recite Ayat Al-Kursi after each obligatory prayer. The hadith describes the reward of entering Paradise after death.
 5. Recite Al-Ikhlas, Al-Falaq and An-Nas.
 

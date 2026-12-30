@@ -4,6 +4,74 @@
   // English is the lookup text. Template fields keep translated sentences in
   // their own word order while dates, values and place names stay intact.
   const copy = `
+15 minutes before a prayer ends|تنبيه قبل نهاية وقت الصلاة بـ ١٥ دقيقة
+If a prayer time has ended|إذا خرج وقت الصلاة
+Fajr time ended|انتهى وقت الفجر
+Next: Dhuhr|التالية: الظهر
+Next: Fajr|التالية: الفجر
+Isha’s regular time ended|انتهى وقت الاختيار للعشاء
+Your first-third reminder has passed.|مضى موعد تذكيرك عند ثلث الليل.
+Isha’s regular time ends in {minutes} min|ينتهي وقت الاختيار للعشاء بعد {minutes} دقيقة
+Asr: sunset in {minutes} min|العصر: تغرب الشمس بعد {minutes} دقيقة
+{prayer} ends in {minutes} min|ينتهي وقت {prayer} بعد {minutes} دقيقة
+Next: {prayer} at {time}|التالية: {prayer} الساعة {time}
+Until about {time}|حتى نحو {time}
+If you slept through an obligatory prayer or forgot it, pray when you wake up or remember.|إذا نمت عن صلاة مفروضة أو نسيتها، فصلّها حين تستيقظ أو تذكرها.
+Pray Asr before the sun turns yellow. The sunset warning is a last reminder, not a time to aim for. Isha’s regular time ends halfway from sunset to Fajr. Ibn Baz considered the time after that, until Fajr, a time of necessity.|صلّ العصر قبل اصفرار الشمس، ولا تنتظر تنبيه الغروب. وينتهي وقت الاختيار للعشاء عند منتصف المدة بين الغروب والفجر. ويرى ابن باز أن ما بعد ذلك إلى الفجر وقت ضرورة.
+Ibn Baz|ابن باز
+Ibn Uthaymin|ابن عثيمين
+Your selected Isha window ended|انتهى الوقت الذي اخترته للعشاء
+Your selected Isha time ends in {minutes} min|ينتهي الوقت الذي اخترته للعشاء بعد {minutes} دقيقة
+Ibn Uthaymin held that Isha ends at the midpoint itself.|ويرى ابن عثيمين أن وقت العشاء ينتهي عند منتصف الليل نفسه.
+Estimate|تقديري
+When the Sun doesn't reach your angle|عندما لا تبلغ الشمس الزاوية المحددة
+Seasonal Tayba estimate|تقدير طيبة الموسمي
+Current backup:|التقدير البديل الحالي:
+Recommended: Tayba Fajr + red Isha.|الموصى به: فجر طيبة وعشاء الشفق الأحمر.
+Red twilight by season|غياب الشفق الأحمر بحسب الموسم
+Tayba Fajr + red Isha|فجر طيبة وعشاء الشفق الأحمر
+Recommended · seasonal|الموصى به · تقدير موسمي
+Prayer timing|حساب مواقيت الصلاة
+Your previous choice is kept. The recommended method combines Tayba Fajr with red Isha.|حُفظ اختيارك السابق. يجمع الحساب الموصى به بين فجر طيبة وعشاء الشفق الأحمر.
+Use recommended timing|استخدم الحساب الموصى به
+Recommended timing selected.|تم اختيار الحساب الموصى به.
+No Isha alert is scheduled.|لم يُجدول تنبيه للعشاء.
+Isha cannot be confirmed without the following day’s Fajr.|لا يمكن تأكيد وقت العشاء من دون معرفة فجر اليوم التالي.
+Moonsighting red · seasonal|شفق أحمر · تقدير موسمي
+Tayba supplies Fajr. AlAdhan supplies red Isha.|الفجر بحساب طيبة، والعشاء للشفق الأحمر من الأذان.
+Tayba supplies Fajr. Red Isha uses the offline seasonal approximation.|الفجر بحساب طيبة، والعشاء بتقدير موسمي للشفق الأحمر دون اتصال.
+Red Isha uses the offline seasonal approximation.|العشاء بتقدير موسمي للشفق الأحمر دون اتصال.
+Fajr uses the seasonal interval before sunrise.|يُقدّر الفجر بمدة موسمية قبل الشروق.
+Use Seasonal Tayba|استخدم تقدير طيبة الموسمي
+Your previous missing-angle rule remains in use until you approve Seasonal Tayba in Settings.|يبقى تقديرك السابق مستخدمًا حتى توافق على تقدير طيبة الموسمي من الإعدادات.
+Your previously selected named angles are preserved under Custom angles.|حُفظت زوايا اختيارك السابق ضمن الزوايا المخصصة.
+Your previous missing-angle rule is still active:|تقديرك السابق عند غياب الزاوية ما زال مستخدمًا:
+Use Seasonal Tayba to update the estimate. This may change fasting and prayer times.|اختر تقدير طيبة الموسمي لتحديث التقدير؛ قد تتغير مواقيت الصيام والصلاة.
+Seasonal Tayba reference selected.|تم اختيار تقدير طيبة الموسمي.
+About the seasonal estimate|حول التقدير الموسمي
+Seasonal Tayba estimates only a missing crossing. Choose Tayba Fajr + red Isha under Compare prayer times for the year-round combined calculation.|يُستخدم تقدير طيبة الموسمي عند غياب الزاوية فقط. واختر فجر طيبة وعشاء الشفق الأحمر من مقارنة المواقيت للحساب الموحّد طوال العام.
+The seasonal red-twilight model gives no Isha before sunrise. Check a locally adopted estimate with qualified scholars.|لم يعطِ نموذج الشفق الأحمر وقتًا للعشاء قبل الشروق. راجع التقدير المحلي المعتمد عند أهل العلم.
+No Isha alert is scheduled. Consult a locally adopted scholarly estimate; the app has not shifted the time.|لم يُجدول تنبيه للعشاء. راجع التقدير المحلي المعتمد عند أهل العلم؛ لم يغيّر التطبيق الوقت.
+A separate Isha time is unavailable. Check a locally adopted scholarly estimate.|لا يتوفر وقت مستقل للعشاء. راجع التقدير المحلي المعتمد عند أهل العلم.
+Scriptable notifications|إشعارات Scriptable
+Prefer Scriptable notifications? Turn on reminders. In Shortcuts, add a daily Time of Day automation, choose Run Immediately, and run the Salah script with the parameter refresh.|أتفضّل إشعارات Scriptable؟ فعّل التذكيرات. في الاختصارات، أضف تحكمًا تلقائيًا يوميًا في وقت محدد، واختر «التشغيل فورًا»، ثم شغّل سكربت صلاح بالمعامل refresh.
+If you already use both methods, import and test your Calendar alerts first. Then choose the matching-alerts option in Scriptable to avoid duplicate reminders.|إذا كنت تستخدم الطريقتين، فاستورد تنبيهات التقويم واختبرها أولًا، ثم اختر في Scriptable استخدام التقويم للتنبيهات المطابقة حتى لا يصلك التذكير مرتين.
+Closed-app reminders on iPhone|تنبيهات الصلاة عند إغلاق التطبيق على iPhone
+iPhone reminder setup|إعداد تذكيرات iPhone
+Save the Salah script|حفظ سكربت صلاح
+Save imported audio to Files|حفظ الصوت المستورد في تطبيق الملفات
+Import this same audio file in Scriptable for a custom adhan. The file stays on your iPhone.|استورد الملف الصوتي ذاته في Scriptable لاستخدامه للأذان. يبقى الملف على هاتفك.
+For a lock-screen test, open the script in Scriptable itself and choose Test a reminder. It works before you set a location or enable prayer reminders.|للاختبار على شاشة القفل، افتح السكربت في Scriptable واختر اختبار التذكير. يعمل الاختبار قبل تحديد الموقع أو تفعيل تذكيرات الصلاة.
+Website banner test|اختبار إشعار الموقع
+Allow website banners|السماح بإشعارات الموقع
+This website test only works with Salah open. Use the test inside Scriptable to check lock-screen delivery.|يعمل اختبار الموقع هذا عندما يكون صلاح مفتوحًا فقط. لاختبار الإشعار على شاشة القفل، شغّل الاختبار داخل Scriptable.
+Copy my Salah settings|نسخ إعدادات صلاح
+In Scriptable, open Salah. Choose Location & widgets → Import website settings. Then open Prayer reminders.|في Scriptable، افتح صلاح ثم اختر «الموقع والأدوات» ثم «استيراد إعدادات الموقع». بعد ذلك افتح «تذكيرات الصلاة».
+For reminders without a daily Shortcut, choose Calendar reminders, export 90 or 365 days, then import the file into Calendar. Each alert uses your chosen reminder time.|لتلقّي التذكيرات دون اختصار يومي، اختر «تذكيرات التقويم» وصدّر ٩٠ أو ٣٦٥ يومًا، ثم استورد الملف في التقويم. يأتي كل تنبيه في وقت التذكير الذي اخترته.
+Your iPhone can remind you while Salah is closed. The reminders below do not automatically play the full adhan on iOS 18.|يمكن أن يُذكّرك iPhone بالصلاة وصلاح مغلق. لا تشغّل هذه التذكيرات الأذان كاملًا تلقائيًا على iOS 18.
+Save Salah.js to iCloud Drive → Scriptable, or paste its contents into your existing Salah script.|احفظ Salah.js في iCloud Drive ← Scriptable، أو الصق محتواه في سكربت صلاح الحالي.
+Use Scriptable instead of website notifications for the five prayers|استخدام إشعارات Scriptable للصلوات الخمس بدل إشعارات الموقع
+After changing location or prayer settings, copy and import them again.|بعد تغيير الموقع أو إعدادات الصلاة، انسخها واستوردها مجددًا.
 Choose a set of adhkar|اختر مجموعة الأذكار
 Close remembrance|إغلاق الأذكار
 Evening|المساء
@@ -69,6 +137,17 @@ Colour preset|الألوان
 Compare missing-angle methods|مقارنة طرق التقدير عند غياب الزاوية
 Compare prayer times|مقارنة مواقيت الصلاة
 Compass accuracy|دقة البوصلة
+Compass check|فحص البوصلة
+Hold your phone flat and still for 8 seconds. This makes a summary with no location or motion recording. Nothing is sent.|ضع هاتفك بشكل أفقي وثبّته لمدة ٨ ثوانٍ. يعرض هذا الفحص ملخصًا دون تسجيل موقعك أو حركة الهاتف. لا يُرسل أي شيء.
+Run 8-second check|ابدأ فحصًا لمدة ٨ ثوانٍ
+Cancel check|ألغِ الفحص
+Checking… Keep the phone flat and still.|جارٍ الفحص… أبقِ الهاتف أفقيًا وثابتًا.
+Compass check summary|ملخص فحص البوصلة
+Summary ready. Review it, then copy it if you want to share it.|الملخص جاهز. راجعه ثم انسخه إذا أردت مشاركته.
+Copy summary|انسخ الملخص
+Summary copied. Nothing was sent.|نُسخ الملخص. لم يُرسل أي شيء.
+Could not copy automatically. You can select and copy the summary below.|تعذّر النسخ تلقائيًا. يمكنك تحديد الملخص أدناه ونسخه.
+Hold your phone flatter, with the screen facing up.|اجعل الهاتف أقرب إلى الوضع الأفقي مع توجيه الشاشة إلى أعلى.
 Copy Safari link|نسخ رابط سفاري
 Crescent|الهلال
 Crossings only|أوقات بلوغ الزاوية فقط
@@ -199,7 +278,7 @@ Other dates for worship|مواسم عبادة أخرى
 Pause 30 seconds|إيقاف مؤقت لمدة 30 ثانية
 Phone notifications|إشعارات الهاتف
 iPhone widgets|أدوات شاشة آيفون
-Copy your location and prayer settings, then open Salah in Scriptable and choose Import Salah settings.|انسخ موقعك وإعدادات الصلاة، ثم افتح صلاح في Scriptable واختر استيراد إعدادات صلاح.
+Copy your settings. In Scriptable, open Salah → Location & widgets → Import website settings.|انسخ الإعدادات. في Scriptable، افتح صلاح ثم «الموقع والأدوات» ثم «استيراد إعدادات الموقع».
 Copy widget settings|نسخ إعدادات الأدوات
 iPhone widget settings|إعدادات أدوات شاشة آيفون
 Use my location before copying widget settings.|استخدم موقعك أولًا ثم انسخ إعدادات الأدوات.
@@ -362,16 +441,46 @@ Compass|البوصلة
 Compass paused|البوصلة متوقفة مؤقتاً
 Compass reading is weak|إشارة البوصلة ضعيفة
 Compass reading jumped|تغيّرت قراءة البوصلة فجأة
+Checking compass|جارٍ التحقّق من البوصلة
+Calibrate your compass|عاير البوصلة
+Compass readings disagree|قراءات البوصلة غير متطابقة
+Waiting for a fresh reading|في انتظار قراءة جديدة
+Guidance resumes once the reading is stable.|يُستأنف التوجيه عند استقرار القراءة.
+The phone has not reported a reliable direction yet.|لم يُعطِ الهاتف اتجاهاً موثوقاً بعد.
+Move away from metal and magnetic cases.|ابتعد عن المعادن وانزع غطاء الهاتف المغناطيسي.
+Phone accuracy unknown|دقة بوصلة الهاتف غير معروفة
+Treat this as an estimate.|اعتبر هذه القراءة تقديرية.
+Angle from Qibla|زاوية الانحراف عن القبلة
+Help the compass settle|كيف تحسّن قراءة البوصلة
+Make a figure eight|حرّك الهاتف على شكل ∞
+Move the phone slowly through a sideways figure eight a few times.|ارسم بالهاتف في الهواء شكل ∞ ببطء عدة مرات.
+Then hold it flat|ثم أمسك الهاتف أفقياً
+Face the screen upwards and hold still until the heading returns.|وجّه الشاشة إلى الأعلى وثبّت الهاتف حتى يظهر الاتجاه مجدداً.
+Compass settling|جارٍ تثبيت قراءة البوصلة
+Nearly aligned|قريب من اتجاه القبلة
 Compass is settling|جارٍ تثبيت قراءة البوصلة
 Keep your phone flat.|أبقِ هاتفك أفقياً.
 Keep your phone flat and still.|أبقِ هاتفك أفقياً وثابتاً.
 Keep your phone flat and still. If it stays stuck, tap Restart compass.|أبقِ هاتفك أفقياً وثابتاً. إذا ظلت القراءة متوقفة، اضغط إعادة تشغيل البوصلة.
 Keep your phone flat and still. If it keeps shifting, try taking off a magnetic case.|أبقِ هاتفك أفقياً وثابتاً. إذا استمر تغيّر القراءة، جرّب نزع الغطاء المغناطيسي.
 Compass direction unavailable|تعذّر تحديد الاتجاه بالبوصلة
+Compass details|تفاصيل البوصلة
+The arrow is an estimate until the phone can confirm the direction. The true bearing below does not depend on the compass.|السهم تقديري حتى يتحقق الهاتف من الاتجاه. اتجاه القبلة الحقيقي أدناه لا يعتمد على البوصلة.
+Allow compass access|اسمح بالوصول إلى البوصلة
+Try compass access again|حاول السماح بالوصول إلى البوصلة مرة أخرى
+Enable compass sound|فعّل صوت البوصلة
+The true bearing is available below.|اتجاه القبلة الحقيقي متاح أدناه.
+Hold your phone with the screen facing up.|أمسك هاتفك والشاشة نحو الأعلى.
 Compass estimate|قراءة تقريبية للبوصلة
+Compass readings disagree. You can use the true bearing below.|قراءات البوصلة غير متطابقة. يمكنك استخدام الاتجاه الحقيقي أدناه.
+Compass direction is estimated. You can use the true bearing below.|اتجاه البوصلة تقريبي. يمكنك استخدام الاتجاه الحقيقي أدناه.
+Close, but the compass isn’t sure yet.|أنت قريب من القبلة، لكن قراءة البوصلة لم تستقر بعد.
+Close, but the compass readings disagree.|أنت قريب من القبلة، لكن قراءات البوصلة غير متطابقة.
 Use this as a guide. The bearings are below.|هذه قراءة تقريبية. زوايا القبلة أدناه.
 Keep the screen facing up.|اجعل الشاشة نحو الأعلى.
 Move your phone a little and hold it still.|حرّك هاتفك قليلاً ثم ثبّته.
+Near the Qibla|قريب من اتجاه القبلة
+How to steady the compass|كيف تثبّت قراءة البوصلة؟
 Compass unavailable|البوصلة غير متاحة
 Connect to the internet to download the adhan for scheduled playback.|اتصل بالإنترنت لتنزيل الأذان وتشغيله في المواعيد المحددة.
 Cool slate|رمادي بارد
@@ -431,6 +540,7 @@ Heading aligned|الاتجاه نحو القبلة
 {state} · {degrees}° off|{state} · الفرق {degrees}°
 Hold the phone flat and steady. If the reading stays paused, tap Restart compass.|أبقِ الهاتف مستوياً وثابتاً. إذا بقيت القراءة متوقفة، اضغط إعادة تشغيل البوصلة.
 Hold the phone flat, away from metal.|أبقِ الهاتف مستوياً وبعيداً عن المعادن.
+Hold the phone flat and steady. Guidance resumes automatically.|أبقِ الهاتف مستويًا وثابتًا. سيستأنف التوجيه تلقائيًا.
 Hold your phone flat|أبقِ الهاتف مستوياً
 Hold your phone flat and still.|أبقِ الهاتف مستوياً وثابتاً.
 Hold your phone flat.|أبقِ الهاتف مستوياً.
@@ -443,23 +553,6 @@ In Safari, tap Share → Add to Home Screen.|في سفاري، اضغط مشار
 In {minutes} minutes|بعد {minutes} دقيقة
 Ireland time|توقيت أيرلندا
 Isha begins later tonight|يبدأ العشاء في وقت لاحق من الليلة
-Isha timetable conflict|تعارض في مواقيت العشاء
-Isha starts at {time}|يبدأ وقت العشاء عند {time}
-Calculated start: {start}. Selected end: {end}. Check tonight’s timetable.|بداية العشاء حسب الحساب: {start}. وقت النهاية الذي اخترته: {end}. راجع جدول الليلة.
-The first third of the night ends at {time}.|ينتهي الثلث الأول من الليل عند {time}.
-The preferred time for Isha begins at {time}.|يبدأ الوقت الأفضل للعشاء عند {time}.
-Preferred time for Isha begins in {minutes}|يبدأ الوقت الأفضل للعشاء بعد {minutes}
-Previous night|الليلة الماضية
-Waiting for AlAdhan. Local times are shown for reference until alerts can be scheduled.|بانتظار مواقيت AlAdhan. تظهر الأوقات المحلية للرجوع إليها حتى تتاح جدولة التنبيهات.
-Applied for this session only. Could not save settings.|طُبّقت الإعدادات لهذه الجلسة فقط. تعذّر حفظها.
-Could not save the language setting.|تعذّر حفظ إعداد اللغة.
-Choose an audio file. Your current sound stays on until the import succeeds.|اختر ملفاً صوتياً. سيبقى الصوت الحالي حتى ينجح الاستيراد.
-Could not read this audio file. Your current sound is unchanged.|تعذّرت قراءة هذا الملف الصوتي. لم يتغيّر صوتك الحالي.
-Audio imported. Your newer sound choice is still on.|استُورد الملف الصوتي. لا يزال آخر صوت اخترته مفعّلاً.
-No custom sound found. Scheduled prayers use the backup adhan.|لا يوجد ملف صوتي مخصّص. تستخدم تنبيهات الصلاة المجدولة الأذان الاحتياطي.
-You can log this day on or after its date.|يمكنك تسجيل صيام هذا اليوم بعد حلول تاريخه.
-Kept your current undated counts because the backup has different totals.|أُبقيت أعدادك غير المؤرخة لأن النسخة الاحتياطية تحتوي على أعداد مختلفة.
-1 minute|دقيقة واحدة
 Isha end time unavailable|نهاية وقت العشاء غير متاحة
 Isha has yet to begin at this time|يبدأ العشاء بعد هذا الموعد
 Isha starts after your selected end time.|يبدأ العشاء بعد وقت النهاية الذي اخترته.
